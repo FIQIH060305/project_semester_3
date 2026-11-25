@@ -33,4 +33,14 @@ class JadwalOlahraga extends Model
     {
         return $this->hasMany(Notifikasi::class, 'id_jadwal', 'id_jadwal');
     }
+
+    public function coach()
+    {
+        return $this->belongsTo(Coach::class, 'id_coach', 'id');
+    }
+
+    public function rekomendasiOlahraga()
+    {
+        return $this->belongsTo(RekomendasiOlahraga::class, 'id_rekomendasi_olahraga', 'id');
+    }
 }

@@ -13,11 +13,12 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-    $middleware->alias([
-        'is.user' => \App\Http\Middleware\IsUser::class,
-        'is.admin' => \App\Http\Middleware\IsAdmin::class,
-    ]);
-})
+        $middleware->alias([
+            'is.user' => \App\Http\Middleware\IsUser::class,
+            'is.admin' => \App\Http\Middleware\IsAdmin::class,
+            'coach.approved' => \App\Http\Middleware\EnsureApprovedCoach::class,
+        ]);
+    })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),

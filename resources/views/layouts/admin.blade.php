@@ -34,6 +34,9 @@
     </style>
 </head>
 <body class="bg-brand-bg text-gray-800 antialiased min-h-screen flex overflow-x-hidden">
+    @php
+        $pendingCoachCount = \App\Models\Coach::where('status_verifikasi', 'pending')->count();
+    @endphp
 
     <!-- SIDEBAR NAVIGASI KIRI (Collapsible) -->
     <aside id="sidebar" class="sidebar-transition w-64 bg-white border-r border-brand-border flex flex-col justify-between shrink-0 relative z-30 min-h-screen">
@@ -73,6 +76,22 @@
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a4 4 0 00-3-3.87M9 20H4v-2a4 4 0 013-3.87m5-8.13a4 4 0 110 8 4 4 0 010-8zm6 4a3 3 0 100-6 3 3 0 000 6z" />
                     </svg>
                     <span class="sidebar-text">Kelola Akun Pengguna</span>
+                </a>
+
+                <!-- Kelola & Verifikasi Coach -->
+                <a href="{{ route('admin.coaches.index') }}" 
+                   class="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-xs font-bold transition whitespace-nowrap {{ request()->routeIs('admin.coaches.*') ? 'bg-brand text-white shadow-md shadow-brand/20' : 'text-gray-600 hover:bg-brand-bg hover:text-brand' }}">
+                    <span class="flex items-center gap-3">
+                        <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+                        </svg>
+                        <span class="sidebar-text">Kelola & Verifikasi Coach</span>
+                    </span>
+                    @if ($pendingCoachCount > 0)
+                        <span class="sidebar-text px-2 py-0.5 text-[10px] font-extrabold rounded-full {{ request()->routeIs('admin.coaches.*') ? 'bg-white text-brand' : 'bg-amber-100 text-amber-700' }}">
+                            {{ $pendingCoachCount }}
+                        </span>
+                    @endif
                 </a>
 
                 <!-- Kelola Konten -->
@@ -127,14 +146,24 @@
                 <p class="text-xs text-gray-400 mt-0.5">@yield('subtitle', 'Ringkasan aktivitas sistem')</p>
             </div>
 
-            <!-- Profile Badge Admin -->
-            <div class="flex items-center gap-3 bg-brand-bg border border-brand-border rounded-2xl px-3.5 py-1.5">
-                <div class="w-8 h-8 rounded-xl bg-brand text-white flex items-center justify-center text-xs font-extrabold shadow-sm">
-                    {{ strtoupper(substr(auth('admin')->user()->nama ?? 'A', 0, 2)) }}
-                </div>
-                <div class="text-left">
-                    <p class="text-xs font-bold text-gray-800 leading-tight">{{ auth('admin')->user()->nama ?? 'Admin GERAK' }}</p>
-                    <p class="text-[10px] text-brand font-semibold">Administrator</p>
+            <div class="flex items-center gap-3">
+                @if ($pendingCoachCount > 0)
+                    <a href="{{ route('admin.coaches.index', ['status' => 'pending']) }}"
+                       class="flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold hover:bg-amber-100 transition">
+                        <span class="w-2 h-2 rounded-full bg-amber-500 animate-ping"></span>
+                        <span>{{ $pendingCoachCount }} Pendaftaran Coach Baru</span>
+                    </a>
+                @endif
+
+                <!-- Profile Badge Admin -->
+                <div class="flex items-center gap-3 bg-brand-bg border border-brand-border rounded-2xl px-3.5 py-1.5">
+                    <div class="w-8 h-8 rounded-xl bg-brand text-white flex items-center justify-center text-xs font-extrabold shadow-sm">
+                        {{ strtoupper(substr(auth('admin')->user()->nama ?? 'A', 0, 2)) }}
+                    </div>
+                    <div class="text-left">
+                        <p class="text-xs font-bold text-gray-800 leading-tight">{{ auth('admin')->user()->nama ?? 'Admin GERAK' }}</p>
+                        <p class="text-[10px] text-brand font-semibold">Administrator</p>
+                    </div>
                 </div>
             </div>
         </header>

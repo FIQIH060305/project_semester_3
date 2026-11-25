@@ -5,6 +5,7 @@ use App\Http\Controllers\Admin\KelolaKontenController;
 use App\Http\Controllers\Admin\KelolaOlahragaController;
 use App\Http\Controllers\Admin\KelolaUserController;
 use App\Http\Controllers\Admin\RekapitulasiController;
+use App\Http\Controllers\Admin\KelolaCoachController;
 use App\Http\Controllers\Auth\AdminAuthController;
 use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\User\DashboardController;
@@ -64,4 +65,11 @@ Route::prefix('admin')->name('admin.')->middleware('is.admin')->group(function (
 
     Route::get('/rekapan', [RekapitulasiController::class, 'index'])->name('rekapan.index');
     Route::get('/rekapan/{id}', [RekapitulasiController::class, 'show'])->name('rekapan.show');
+
+    // Kelola & Verifikasi Coach (Pelatih)
+    Route::get('/coaches', [KelolaCoachController::class, 'index'])->name('coaches.index');
+    Route::get('/coaches/{id}', [KelolaCoachController::class, 'show'])->name('coaches.show');
+    Route::post('/coaches/{id}/approve', [KelolaCoachController::class, 'approve'])->name('coaches.approve');
+    Route::post('/coaches/{id}/reject', [KelolaCoachController::class, 'reject'])->name('coaches.reject');
+    Route::post('/coaches/{id}/toggle-status', [KelolaCoachController::class, 'toggleStatus'])->name('coaches.toggle');
 });

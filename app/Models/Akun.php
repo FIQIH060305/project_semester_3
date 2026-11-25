@@ -9,15 +9,61 @@ use Laravel\Sanctum\HasApiTokens;
 class Akun extends Authenticatable
 {
     use HasApiTokens, Notifiable;
+
     protected $table = 'akun';
     protected $primaryKey = 'id_akun';
 
     protected $fillable = [
-        'nama_lengkap', 'email', 'password', 'jenis_kelamin',
-        'usia', 'tinggi_badan', 'berat_badan_awal', 'foto_profil', 'status_akun',
+        'nama_lengkap',
+        'email',
+        'password',
+        'role',
+        'jenis_kelamin',
+        'usia',
+        'tinggi_badan',
+        'berat_badan_awal',
+        'foto_profil',
+        'status_akun',
     ];
 
     protected $hidden = ['password'];
+
+    public function isCoach(): bool
+    {
+        return ($this->role ?? 'user') === 'coach';
+    }
+
+    public function isUser(): bool
+    {
+        return ($this->role ?? 'user') === 'user';
+    }
+
+    public function coachProfile()
+    {
+        return $this->hasOne(Coach::class, 'user_id', 'id_akun');
+    }
+
+    public function coachConnections()
+    {
+        return $this->hasMany(CoachUser::class, 'user_id', 'id_akun');
+    }
+
+    public function activeCoachConnection()
+    {
+        return $this->hasOne(CoachUser::class, 'user_id', 'id_akun')
+            ->where('status', 'active')
+            ->latestOfMany('id');
+    }
+
+    public function rekomendasiOlahragaDiterima()
+    {
+        return $this->hasMany(RekomendasiOlahraga::class, 'user_id', 'id_akun');
+    }
+
+    public function rekomendasiMakananDiterima()
+    {
+        return $this->hasMany(RekomendasiMakanan::class, 'user_id', 'id_akun');
+    }
 
     public function target()
     {
@@ -27,7 +73,8 @@ class Akun extends Authenticatable
     public function targetAktif()
     {
         return $this->hasOne(Target::class, 'id_akun', 'id_akun')
-            ->where('status', 'aktif')->latestOfMany('tanggal_mulai');
+            ->where('status', 'aktif')
+            ->latestOfMany('tanggal_mulai');
     }
 
     public function riwayatBeratBadan()
