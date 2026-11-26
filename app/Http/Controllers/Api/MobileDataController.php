@@ -3,16 +3,22 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Coach;
+use App\Models\CoachNotifikasi;
+use App\Models\CoachUser;
 use App\Models\JadwalOlahraga;
 use App\Models\JenisOlahraga;
 use App\Models\KontenEdukasi;
 use App\Models\Notifikasi;
+use App\Models\RekomendasiMakanan;
+use App\Models\RekomendasiOlahraga;
 use App\Models\RiwayatBeratBadan;
 use App\Models\RiwayatOlahraga;
 use App\Models\Target;
 use App\Support\Antropometri;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 
 class MobileDataController extends Controller
@@ -170,10 +176,8 @@ class MobileDataController extends Controller
         $startDateStr = $startOfWeek->toDateString();
         $endDateStr   = $endOfWeek->toDateString();
 
-        // Cek apakah user pernah punya catatan berat badan
         $totalSemuaCatatan = RiwayatBeratBadan::where('id_akun', $akun->id_akun)->count();
 
-        // Berat valid terakhir SEBELUM Senin minggu ini (menjadi baseline otomatis minggu baru)
         $catatanSebelumMinggu = RiwayatBeratBadan::where('id_akun', $akun->id_akun)
             ->whereDate('tanggal_pencatatan', '<', $startDateStr)
             ->orderByDesc('tanggal_pencatatan')
@@ -184,7 +188,6 @@ class MobileDataController extends Controller
             ? (float) $catatanSebelumMinggu->berat_badan
             : null;
 
-        // Ambil seluruh catatan pada minggu terpilih (1 data terbaru per tanggal)
         $catatanMingguIni = RiwayatBeratBadan::where('id_akun', $akun->id_akun)
             ->whereDate('tanggal_pencatatan', '>=', $startDateStr)
             ->whereDate('tanggal_pencatatan', '<=', $endDateStr)
@@ -198,7 +201,6 @@ class MobileDataController extends Controller
                 return Carbon::parse($item->tanggal_pencatatan)->toDateString();
             });
 
-        // Ambil seluruh aktivitas olahraga pada minggu terpilih untuk korelasi
         $aktivitasMingguIni = RiwayatOlahraga::where('id_akun', $akun->id_akun)
             ->whereDate('tanggal_waktu', '>=', $startDateStr)
             ->whereDate('tanggal_waktu', '<=', $endDateStr)
@@ -229,7 +231,6 @@ class MobileDataController extends Controller
             $isToday = $dateStr === $nowLocal->toDateString();
             $isFuture = $currentDay->gt($nowLocal->copy()->endOfDay());
 
-            // Hitung aktivitas hari tersebut
             $logsAktivitas = $aktivitasMingguIni->get($dateStr, collect());
             $langkahHari = (int) $logsAktivitas->sum('jumlah_langkah');
             $jarakHari = round((float) $logsAktivitas->sum('jarak_km'), 2);
@@ -253,7 +254,6 @@ class MobileDataController extends Controller
             $totalKaloriMinggu += $kaloriHari;
             $totalDurasiDetikMinggu += $detikHari;
 
-            // Hitung berat badan & selisih harian
             $recordBerat = $catatanMingguIni->get($dateStr);
             $beratHari = null;
             $selisihKg = null;
@@ -309,7 +309,6 @@ class MobileDataController extends Controller
             ];
         }
 
-        // Jika minggu ini belum ada penimbangan baru, berat akhir referensi menggunakan awal minggu (baseline)
         if ($beratTerakhirMinggu === null) {
             $beratTerakhirMinggu = $beratAwalMinggu;
         }
@@ -328,7 +327,6 @@ class MobileDataController extends Controller
             }
         }
 
-        // Bangun riwayat ringkasan minggu-minggu sebelumnya (maks 8 minggu terakhir)
         $earliestRecord = RiwayatBeratBadan::where('id_akun', $akun->id_akun)
             ->orderBy('tanggal_pencatatan')
             ->first();
@@ -452,7 +450,7 @@ class MobileDataController extends Controller
     }
 
     /**
-     * 2. AMBIL RIWAYAT OLAHRAGA USER
+     * 2. AMBIL RIWAYAT OLAHRAGA PESERTA
      */
     public function indexAktivitas(Request $request)
     {
@@ -624,30 +622,71 @@ class MobileDataController extends Controller
      */
     public function jadwal(Request $request)
     {
+        $tz = 'Asia/Jakarta';
+        $todayStr = Carbon::now($tz)->toDateString();
+
+        // Bersihkan otomatis jadwal pribadi yang sudah selesai pada hari-hari sebelum hari ini
+        JadwalOlahraga::where('id_akun', $request->user()->id_akun)
+            ->where('status', 'selesai')
+            ->whereDate('tanggal_tugas', '<', $todayStr)
+            ->whereNull('id_rekomendasi_olahraga')
+            ->each(function ($oldItem) {
+                $oldItem->notifikasi()->delete();
+                $oldItem->delete();
+            });
+
         $jadwal = JadwalOlahraga::with(['jenisOlahraga', 'coach', 'rekomendasiOlahraga'])
             ->where('id_akun', $request->user()->id_akun)
+            ->where(function ($q) use ($todayStr) {
+                // Tampilkan jadwal yang belum selesai, ATAU yang selesai hari ini (otomatis hilang besok)
+                $q->where('status', '!=', 'selesai')
+                  ->orWhereDate('tanggal_tugas', '>=', $todayStr);
+            })
             ->orderBy('tanggal_tugas')
             ->get()
             ->map(function ($item) {
                 $rekom = $item->rekomendasiOlahraga;
+                $isCoach = ($item->sumber ?? 'user') === 'coach' || !empty($item->id_coach);
+                $statusRespons = $rekom?->status_respons ?? 'diterima';
+
+                $statusPersetujuan = match ($statusRespons) {
+                    'menunggu' => 'pending',
+                    'ditolak'  => 'rejected',
+                    default    => 'accepted',
+                };
+
                 return [
-                    'id_jadwal'      => $item->id_jadwal,
-                    'tugas'          => $item->tugas,
-                    'jenis_olahraga' => $item->jenisOlahraga->nama_jenis ?? 'Umum',
-                    'sumber'         => $item->sumber ?? 'user',
-                    'tanggal_tugas'  => $item->tanggal_tugas,
-                    'status'         => $item->status ?? 'belum',
-                    'selesai'        => strtolower((string) $item->status) === 'selesai',
-                    'coach_nama'     => $item->coach?->nama,
-                    'detail_coach'   => $rekom ? [
-                        'id'            => $rekom->id,
-                        'nama_olahraga' => $rekom->nama_olahraga,
-                        'deskripsi'     => $rekom->deskripsi,
-                        'waktu'         => $rekom->waktu,
-                        'durasi'        => $rekom->durasi,
-                        'intensitas'    => $rekom->intensitas,
-                        'target'        => $rekom->target,
-                        'catatan'       => $rekom->catatan,
+                    'id_jadwal'          => $item->id_jadwal,
+                    'tugas'              => $item->tugas,
+                    'jenis_olahraga'     => $item->jenisOlahraga->nama_jenis ?? 'Umum',
+                    'sumber'             => $item->sumber ?? 'user',
+                    'dari_coach'         => $isCoach,
+                    'coach_id'           => $item->id_coach,
+                    'rekomendasi_id'     => $item->id_rekomendasi_olahraga,
+                    'tanggal_tugas'      => $item->tanggal_tugas,
+                    'waktu_latihan'      => $rekom?->waktu ?? '07:00',
+                    'status'             => $item->status ?? 'belum',
+                    'selesai'            => strtolower((string) $item->status) === 'selesai',
+                    'nama_coach'         => $item->coach?->nama ?? $rekom?->coach?->nama,
+                    'coach_nama'         => $item->coach?->nama ?? $rekom?->coach?->nama,
+                    'pelatih_nama'       => $item->coach?->nama ?? $rekom?->coach?->nama,
+                    'durasi_menit'       => $rekom?->durasi,
+                    'intensitas'         => $rekom?->intensitas,
+                    'target'             => $rekom?->target,
+                    'catatan_coach'      => $rekom?->catatan,
+                    'status_persetujuan' => $statusPersetujuan,
+                    'alasan_penolakan'   => $rekom?->catatan_peserta,
+                    'detail_coach'       => $rekom ? [
+                        'id'              => $rekom->id,
+                        'nama_olahraga'   => $rekom->nama_olahraga,
+                        'deskripsi'       => $rekom->deskripsi,
+                        'waktu'           => $rekom->waktu,
+                        'durasi'          => $rekom->durasi,
+                        'intensitas'      => $rekom->intensitas,
+                        'target'          => $rekom->target,
+                        'catatan'         => $rekom->catatan,
+                        'status_respons'  => $statusRespons,
+                        'catatan_peserta' => $rekom->catatan_peserta,
                     ] : null,
                 ];
             });
@@ -711,7 +750,7 @@ class MobileDataController extends Controller
         $jadwal->save();
 
         if ($jadwal->id_rekomendasi_olahraga) {
-            \App\Models\RekomendasiOlahraga::where('id', $jadwal->id_rekomendasi_olahraga)
+            RekomendasiOlahraga::where('id', $jadwal->id_rekomendasi_olahraga)
                 ->update(['status' => $jadwal->status]);
         }
 
@@ -725,15 +764,23 @@ class MobileDataController extends Controller
 
     public function destroyJadwal(Request $request, $id)
     {
-        $jadwal = JadwalOlahraga::where('id_akun', $request->user()->id_akun)
+        $akun = $request->user();
+        $jadwal = JadwalOlahraga::where('id_akun', $akun->id_akun)
             ->where('id_jadwal', $id)
-            ->firstOrFail();
+            ->first();
 
-        if (($jadwal->sumber ?? 'user') === 'coach') {
+        if (!$jadwal) {
             return response()->json([
                 'success' => false,
-                'message' => 'Jadwal rekomendasi dari Coach tidak dapat dihapus oleh pengguna.',
-            ], 403);
+                'message' => 'Jadwal tidak ditemukan di database.',
+            ], 404);
+        }
+
+        // Hapus permanen juga di tabel rekomendasi_olahraga jika jadwal berasal dari rekomendasi pelatih
+        if (!empty($jadwal->id_rekomendasi_olahraga)) {
+            RekomendasiOlahraga::where('id', $jadwal->id_rekomendasi_olahraga)
+                ->where('user_id', $akun->id_akun)
+                ->delete();
         }
 
         $jadwal->notifikasi()->delete();
@@ -741,7 +788,7 @@ class MobileDataController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Jadwal berhasil dihapus.',
+            'message' => 'Jadwal berhasil dihapus permanen dari database.',
         ]);
     }
 
@@ -815,17 +862,17 @@ class MobileDataController extends Controller
     }
 
     /**
-     * 7. DAFTAR COACH TERVERIFIKASI & STATUS PENDAMPINGAN USER
+     * 7. DAFTAR PELATIH TERVERIFIKASI & STATUS PENDAMPINGAN PESERTA
      */
     public function coachesForUser(Request $request)
     {
         $akun = $request->user();
 
-        $myConnections = \App\Models\CoachUser::where('user_id', $akun->id_akun)
+        $myConnections = CoachUser::where('user_id', $akun->id_akun)
             ->get()
             ->keyBy('coach_id');
 
-        $coaches = \App\Models\Coach::with('akun')
+        $coaches = Coach::with('akun')
             ->where('status_verifikasi', 'approved')
             ->whereHas('akun', fn ($q) => $q->where('status_akun', 'aktif'))
             ->get()
@@ -836,11 +883,12 @@ class MobileDataController extends Controller
                     'nama'            => $coach->nama,
                     'usia'            => $coach->usia,
                     'no_hp'           => $coach->no_hp,
-                    'spesialisasi'    => $coach->spesialisasi ?? 'Pelatih Kebugaran & Diet',
-                    'bio'             => $coach->bio ?? 'Siap mendampingi program penurunan berat badanmu secara terarah.',
+                    'spesialisasi'    => $coach->spesialisasi ?? 'Pelatih Kebugaran & Latihan',
+                    'bio'             => $coach->bio ?? 'Siap mendampingi program latihan dan target kebugaranmu secara terarah.',
                     'foto_profil'     => $this->resolveFotoUrl($coach->akun?->foto_profil),
+                    'jumlah_peserta'  => $coach->activeClients()->count(),
                     'jumlah_klien'    => $coach->activeClients()->count(),
-                    'status_hubungan' => $rel?->status, // null, pending, active, rejected
+                    'status_hubungan' => $rel?->status,
                 ];
             });
 
@@ -851,68 +899,68 @@ class MobileDataController extends Controller
     }
 
     /**
-     * 8. AJUKAN / HUBUNGKAN DIRI DENGAN COACH
+     * 8. AJUKAN / HUBUNGKAN DIRI DENGAN PELATIH
      */
     public function requestCoach(Request $request, $coachId)
     {
         $akun = $request->user();
 
-        $coach = \App\Models\Coach::where('id', $coachId)
+        $coach = Coach::where('id', $coachId)
             ->where('status_verifikasi', 'approved')
             ->firstOrFail();
 
-        $existing = \App\Models\CoachUser::where('coach_id', $coach->id)
+        $existing = CoachUser::where('coach_id', $coach->id)
             ->where('user_id', $akun->id_akun)
             ->first();
 
         if ($existing && $existing->status === 'active') {
             return response()->json([
                 'success' => true,
-                'message' => "Kamu sudah terhubung dengan Coach {$coach->nama}.",
+                'message' => "Kamu sudah terhubung dengan Pelatih {$coach->nama}.",
             ]);
         }
 
-        \App\Models\CoachUser::updateOrCreate(
+        CoachUser::updateOrCreate(
             ['coach_id' => $coach->id, 'user_id' => $akun->id_akun],
             [
                 'status'            => 'pending',
-                'catatan_pengajuan' => $request->input('catatan', 'Ingin bergabung dalam program pendampingan.'),
+                'catatan_pengajuan' => $request->input('catatan', 'Ingin bergabung sebagai peserta latihan dalam program pendampingan.'),
             ]
         );
 
-        \App\Models\CoachNotifikasi::create([
+        CoachNotifikasi::create([
             'coach_id' => $coach->id,
-            'judul'    => 'Permintaan Pendampingan Baru',
-            'pesan'    => "{$akun->nama_lengkap} mengajukan permintaan pendampingan program penurunan berat badan.",
-            'tipe'     => 'klien',
+            'judul'    => 'Permintaan Peserta Baru',
+            'pesan'    => "{$akun->nama_lengkap} mengajukan permintaan pendampingan latihan.",
+            'tipe'     => 'peserta',
         ]);
 
         return response()->json([
             'success' => true,
-            'message' => "Permintaan pendampingan berhasil dikirim ke Coach {$coach->nama}!",
+            'message' => "Permintaan pendampingan berhasil dikirim ke Pelatih {$coach->nama}!",
         ]);
     }
 
     /**
-     * 9. REKOMENDASI MAKANAN DIET & OLAHRAGA DARI COACH UNTUK USER
+     * 9. REKOMENDASI JADWAL OLAHRAGA & NUTRISI DARI PELATIH UNTUK PESERTA
      */
     public function rekomendasiDariCoach(Request $request)
     {
         $akun = $request->user();
 
-        $activeRel = \App\Models\CoachUser::with('coach.akun')
+        $activeRel = CoachUser::with('coach.akun')
             ->where('user_id', $akun->id_akun)
             ->where('status', 'active')
             ->latest()
             ->first();
 
-        $makanan = \App\Models\RekomendasiMakanan::with('coach')
+        $makanan = RekomendasiMakanan::with('coach')
             ->where('user_id', $akun->id_akun)
             ->latest()
             ->get()
             ->map(fn ($m) => [
                 'id'             => $m->id,
-                'coach_nama'     => $m->coach->nama ?? 'Coach GERAK',
+                'coach_nama'     => $m->coach->nama ?? 'Pelatih GERAK',
                 'nama_makanan'   => $m->nama_makanan,
                 'kategori'       => $m->kategori,
                 'deskripsi'      => $m->deskripsi,
@@ -925,22 +973,27 @@ class MobileDataController extends Controller
                 'created_at'     => $m->created_at?->toIso8601String(),
             ]);
 
-        $olahraga = \App\Models\RekomendasiOlahraga::with('coach')
+        $olahraga = RekomendasiOlahraga::with('coach')
             ->where('user_id', $akun->id_akun)
             ->orderByDesc('tanggal')
+            ->orderByDesc('id')
             ->get()
             ->map(fn ($o) => [
-                'id'            => $o->id,
-                'coach_nama'    => $o->coach->nama ?? 'Coach GERAK',
-                'nama_olahraga' => $o->nama_olahraga,
-                'deskripsi'     => $o->deskripsi,
-                'tanggal'       => $o->tanggal?->toDateString(),
-                'waktu'         => $o->waktu,
-                'durasi'        => $o->durasi,
-                'intensitas'    => $o->intensitas,
-                'target'        => $o->target,
-                'catatan'       => $o->catatan,
-                'status'        => $o->status,
+                'id'              => $o->id,
+                'coach_nama'      => $o->coach->nama ?? 'Pelatih GERAK',
+                'pelatih_nama'    => $o->coach->nama ?? 'Pelatih GERAK',
+                'nama_olahraga'   => $o->nama_olahraga,
+                'deskripsi'       => $o->deskripsi,
+                'tanggal'         => $o->tanggal?->toDateString(),
+                'waktu'           => $o->waktu,
+                'durasi'          => $o->durasi,
+                'intensitas'      => $o->intensitas,
+                'target'          => $o->target,
+                'catatan'         => $o->catatan,
+                'status'          => $o->status,
+                'status_respons'  => $o->status_respons ?? 'menunggu',
+                'catatan_peserta' => $o->catatan_peserta,
+                'direspons_pada'  => $o->direspons_pada?->toIso8601String(),
             ]);
 
         return response()->json([
@@ -959,5 +1012,75 @@ class MobileDataController extends Controller
             ],
         ]);
     }
-}
 
+    /**
+     * 10. PESERTA MENERIMA / MENOLAK REKOMENDASI JADWAL OLAHRAGA DARI PELATIH
+     */
+    public function responsRekomendasiOlahraga(Request $request, $id)
+    {
+        $akun = $request->user();
+
+        $rawAksi = strtolower((string) $request->input('aksi', $request->input('status', '')));
+        $aksi = match ($rawAksi) {
+            'terima', 'accepted', 'approve' => 'terima',
+            'tolak', 'rejected', 'reject'   => 'tolak',
+            default                         => '',
+        };
+
+        if (!in_array($aksi, ['terima', 'tolak'], true)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Aksi respons tidak valid.',
+            ], 422);
+        }
+
+        $catatanPeserta = $request->input('catatan_peserta') ?? $request->input('alasan_penolakan');
+
+        $rekom = RekomendasiOlahraga::where('id', $id)
+            ->where('user_id', $akun->id_akun)
+            ->firstOrFail();
+
+        $statusRespons = $aksi === 'terima' ? 'diterima' : 'ditolak';
+
+        if (Schema::hasColumn('rekomendasi_olahraga', 'status_respons')) {
+            $rekom->status_respons = $statusRespons;
+            $rekom->catatan_peserta = $catatanPeserta;
+            $rekom->direspons_pada = now();
+        }
+        $rekom->save();
+
+        // Jika ditolak peserta, hapus dari jadwal harian aktif agar tidak membebani agenda peserta
+        $jadwal = JadwalOlahraga::where('id_rekomendasi_olahraga', $rekom->id)->first();
+        if ($jadwal && $aksi === 'tolak') {
+            $jadwal->notifikasi()->delete();
+            $jadwal->delete();
+        }
+
+        // Kirim notifikasi ke Pelatih
+        try {
+            $tglStr = $rekom->tanggal instanceof Carbon
+                ? $rekom->tanggal->toDateString()
+                : (string) $rekom->tanggal;
+
+            CoachNotifikasi::create([
+                'coach_id'      => $rekom->coach_id,
+                'judul'         => $aksi === 'terima'
+                    ? 'Rekomendasi Jadwal Diterima Peserta'
+                    : 'Rekomendasi Jadwal Ditolak Peserta',
+                'pesan'         => "{$akun->nama_lengkap} " . ($aksi === 'terima' ? 'menerima' : 'menolak') . " jadwal {$rekom->nama_olahraga} ({$tglStr})."
+                    . (!empty($catatanPeserta) ? " Catatan: {$catatanPeserta}" : ''),
+                'status_dibaca' => false,
+            ]);
+        } catch (\Throwable $e) {
+            // Abaikan jika tabel notifikasi coach belum siap
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => $aksi === 'terima'
+                ? 'Jadwal latihan dari Pelatih telah kamu terima!'
+                : 'Jadwal latihan ditolak dan pemberitahuan dikirim ke Pelatih.',
+            'data'    => $rekom->fresh(),
+        ]);
+    }
+}

@@ -3,6 +3,18 @@
 
 @section('content')
 
+@if (session('success'))
+    <div class="mb-5 p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-bold">
+        {{ session('success') }}
+    </div>
+@endif
+
+@if (session('error'))
+    <div class="mb-5 p-4 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-sm font-bold">
+        {{ session('error') }}
+    </div>
+@endif
+
 @if ($notifikasiBelumDibaca->count())
     <div class="space-y-2 mb-5">
         @foreach ($notifikasiBelumDibaca as $notif)
@@ -64,9 +76,7 @@
     </div>
 </div>
 
-<!-- ===== STATISTIK BARU ===== -->
 <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-6">
-
     <!-- Progres Target Berat Badan -->
     <div class="bg-white border border-brand-border rounded-3xl p-6">
         <h3 class="font-bold text-gray-800 mb-4">Progres Target</h3>
@@ -132,7 +142,83 @@
         }
     });
 </script>
-<!-- ===== AKHIR STATISTIK BARU ===== -->
+
+<!-- SECTION RATING & ULASAN PELATIH PENDAMPING -->
+<div class="bg-brand-card border border-brand-border rounded-3xl p-6 mb-6">
+    <div class="mb-4">
+        <h3 class="font-bold text-gray-800">Penilaian & Ulasan Pelatih Pendamping</h3>
+        <p class="text-xs text-gray-400 mt-0.5">Berikan rating maksimal 5 bintang dan ulasan untuk pelatih yang mendampingimu</p>
+    </div>
+
+    @forelse ($pelatihPendamping as $pelatih)
+        @php
+            $existingReview = $ulasanSaya->get($pelatih->id);
+            $currentRating = $existingReview ? (int) $existingReview->rating : 5;
+        @endphp
+        <div class="border border-brand-border rounded-2xl p-5 mb-4 last:mb-0 bg-brand-bg/40">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+                <div>
+                    <p class="text-sm font-extrabold text-gray-800">{{ $pelatih->nama }}</p>
+                    <p class="text-xs text-gray-500">{{ $pelatih->spesialisasi ?? 'Pelatih Kebugaran & Latihan' }}</p>
+                </div>
+                @if ($existingReview)
+                    <span class="self-start sm:self-auto px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold">
+                        Sudah Dinilai ({{ $existingReview->rating }} ★)
+                    </span>
+                @endif
+            </div>
+
+            <form method="POST" action="{{ route('user.ulasan.store') }}" class="space-y-3">
+                @csrf
+                <input type="hidden" name="coach_id" value="{{ $pelatih->id }}">
+
+                <div>
+                    <label class="block text-xs font-bold text-gray-700 mb-1.5">Pilih Rating (1 - 5 Bintang)</label>
+                    <div class="flex flex-wrap gap-2">
+                        @for ($star = 1; $star <= 5; $star++)
+                            <label class="cursor-pointer">
+                                <input type="radio" name="rating" value="{{ $star }}" class="peer sr-only" {{ $currentRating === $star ? 'checked' : '' }}>
+                                <span class="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl border border-brand-border bg-white text-xs font-bold text-gray-600 peer-checked:bg-amber-400 peer-checked:text-white peer-checked:border-amber-400 transition">
+                                    {{ $star }} ★
+                                </span>
+                            </label>
+                        @endfor
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-gray-700 mb-1.5">Ulasan Pengalaman Latihan</label>
+                    <textarea name="ulasan" rows="2"
+                              placeholder="Ceritakan bagaimana pelatih membantumu dalam menyusun jadwal & program latihan..."
+                              class="w-full px-4 py-2.5 rounded-xl border border-brand-border bg-white text-xs focus:outline-none focus:border-brand">{{ old('ulasan', $existingReview?->ulasan) }}</textarea>
+                </div>
+
+                <div class="flex justify-end">
+                    <button type="submit" class="px-5 py-2.5 rounded-xl bg-brand text-white text-xs font-bold hover:bg-brand-dark transition">
+                        {{ $existingReview ? 'Perbarui Ulasan' : 'Kirim Rating & Ulasan' }}
+                    </button>
+                </div>
+            </form>
+
+            @if ($existingReview && $existingReview->balasan_admin)
+                <div class="mt-4 p-4 rounded-xl bg-white border border-brand/20">
+                    <div class="flex items-center justify-between mb-1">
+                        <span class="text-xs font-extrabold text-brand">Balasan dari Admin GERAK</span>
+                        @if ($existingReview->dibalas_pada)
+                            <span class="text-[11px] text-gray-400">{{ $existingReview->dibalas_pada->translatedFormat('d M Y, H:i') }}</span>
+                        @endif
+                    </div>
+                    <p class="text-xs text-gray-700 leading-relaxed">{{ $existingReview->balasan_admin }}</p>
+                </div>
+            @endif
+        </div>
+    @empty
+        <div class="text-center py-6 border border-dashed border-brand-border rounded-2xl">
+            <p class="text-sm font-semibold text-gray-600">Kamu belum terhubung dengan Pelatih pendamping</p>
+            <p class="text-xs text-gray-400 mt-1">Ajukan pendampingan pelatih melalui aplikasi mobile GERAK untuk mendapatkan rekomendasi jadwal olahraga dan memberikan ulasan.</p>
+        </div>
+    @endforelse
+</div>
 
 <div class="bg-brand-card border border-brand-border rounded-3xl p-6">
     <div class="flex items-center justify-between mb-4">

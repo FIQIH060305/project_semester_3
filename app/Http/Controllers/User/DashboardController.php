@@ -3,8 +3,12 @@
 namespace App\Http\Controllers\User;
 
 use App\Http\Controllers\Controller;
+use App\Models\CoachReview;
+use App\Models\CoachUser;
 use App\Models\Notifikasi;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Schema;
 
 class DashboardController extends Controller
 {
@@ -32,8 +36,6 @@ class DashboardController extends Controller
             ->where('status_dibaca', false)
             ->latest('waktu_kirim')
             ->get();
-
-        // ===== STATISTIK BARU =====
 
         // 1. Progres menuju target berat badan (0-100%)
         $progresTarget = 0;
@@ -65,12 +67,71 @@ class DashboardController extends Controller
             );
         }
 
+        // 4. Pelatih yang mendampingi peserta & Ulasan + Balasan Admin
+        $pelatihPendamping = CoachUser::with('coach')
+            ->where('user_id', $akun->id_akun)
+            ->where('status', 'active')
+            ->get()
+            ->pluck('coach')
+            ->filter()
+            ->unique('id')
+            ->values();
+
+        $ulasanSaya = Schema::hasTable('coach_reviews')
+            ? CoachReview::with('coach')
+                ->where('user_id', $akun->id_akun)
+                ->latest()
+                ->get()
+                ->keyBy('coach_id')
+            : collect();
+
         return view('user.dashboard', compact(
             'akun', 'target', 'beratTerakhir',
             'totalLangkahHariIni', 'totalJarakHariIni', 'totalKaloriHariIni',
             'notifikasiBelumDibaca',
             'progresTarget', 'sudahTurun', 'totalSesiBulanIni',
-            'labels7Hari', 'data7Hari'
+            'labels7Hari', 'data7Hari',
+            'pelatihPendamping', 'ulasanSaya'
         ));
+    }
+
+    public function storeUlasanPelatih(Request $request)
+    {
+        $akun = Auth::guard('web')->user();
+
+        $validated = $request->validate([
+            'coach_id' => ['required', 'integer', 'exists:coaches,id'],
+            'rating'   => ['required', 'integer', 'min:1', 'max:5'],
+            'ulasan'   => ['nullable', 'string', 'max:1000'],
+        ], [
+            'rating.required' => 'Silakan pilih rating 1 sampai 5 bintang.',
+            'rating.min'      => 'Rating minimal 1 bintang.',
+            'rating.max'      => 'Rating maksimal 5 bintang.',
+        ]);
+
+        // Pastikan peserta hanya bisa menilai pelatih yang mendampinginya secara aktif
+        $terhubung = CoachUser::where('user_id', $akun->id_akun)
+            ->where('coach_id', $validated['coach_id'])
+            ->where('status', 'active')
+            ->exists();
+
+        if (!$terhubung) {
+            return redirect()->back()
+                ->with('error', 'Kamu hanya dapat memberikan ulasan kepada Pelatih yang mendampingimu.');
+        }
+
+        CoachReview::updateOrCreate(
+            [
+                'coach_id' => $validated['coach_id'],
+                'user_id'  => $akun->id_akun,
+            ],
+            [
+                'rating' => (int) $validated['rating'],
+                'ulasan' => isset($validated['ulasan']) ? trim($validated['ulasan']) : null,
+            ]
+        );
+
+        return redirect()->back()
+            ->with('success', 'Terima kasih! Rating dan ulasanmu untuk Pelatih berhasil disimpan.');
     }
 }

@@ -73,4 +73,9 @@ class Coach extends Model
     {
         return $this->status_verifikasi === 'approved';
     }
+
+    public function reviews()
+    {
+        return $this->hasMany(CoachReview::class, 'coach_id', 'id');
+    }
 }

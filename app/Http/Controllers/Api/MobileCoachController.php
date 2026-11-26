@@ -61,10 +61,10 @@ class MobileCoachController extends Controller
             return $coach;
         }
 
-        abort(403, 'Profil Coach tidak ditemukan untuk akun ini.');
+        abort(403, 'Profil Pelatih tidak ditemukan untuk akun ini.');
     }
 
-    private function ensureActiveClient(Coach $coach, int $userId): bool
+    private function ensureActiveParticipant(Coach $coach, int $userId): bool
     {
         return CoachUser::where('coach_id', $coach->id)
             ->where('user_id', $userId)
@@ -72,7 +72,7 @@ class MobileCoachController extends Controller
             ->exists();
     }
 
-    private function formatClientSummary(Akun $user, ?CoachUser $rel = null): array
+    private function formatParticipantSummary(Akun $user, ?CoachUser $rel = null): array
     {
         $target = method_exists($user, 'targetAktif') ? $user->targetAktif : null;
 
@@ -88,9 +88,14 @@ class MobileCoachController extends Controller
         }
 
         $totalSesi = 0;
+        $sesiTerakhir = null;
         if (method_exists($user, 'riwayatOlahraga')) {
             try {
                 $totalSesi = $user->riwayatOlahraga()->count();
+                $sesiTerakhir = $user->riwayatOlahraga()
+                    ->with('jenisOlahraga')
+                    ->latest('tanggal_waktu')
+                    ->first();
             } catch (\Throwable $e) {
                 $totalSesi = 0;
             }
@@ -109,6 +114,10 @@ class MobileCoachController extends Controller
         return [
             'relasi_id'         => $rel?->id,
             'status_hubungan'   => $rel?->status ?? 'active',
+            'status_latihan'    => $totalSesi > 0 ? 'Aktif Berlatih' : 'Belum Mulai',
+            'aktivitas_terakhir'=> $sesiTerakhir
+                ? (($sesiTerakhir->jenisOlahraga->nama_jenis ?? 'Latihan') . ' • ' . $sesiTerakhir->jarak_km . ' km')
+                : 'Belum ada catatan latihan',
             'catatan_pengajuan' => $rel?->catatan_pengajuan ?? $rel?->catatan ?? null,
             'tanggal_terhubung' => $rel?->updated_at?->toDateString(),
             'id_akun'           => $user->id_akun,
@@ -127,7 +136,7 @@ class MobileCoachController extends Controller
     }
 
     /**
-     * 1. DASHBOARD COACH
+     * 1. DASHBOARD PELATIH
      */
     public function dashboard(Request $request)
     {
@@ -143,15 +152,15 @@ class MobileCoachController extends Controller
             ->where('status', 'pending')
             ->count();
 
-        $totalRekomOlahraga = 0;
-        try {
-            $totalRekomOlahraga = RekomendasiOlahraga::where('coach_id', $coach->id)->count();
-        } catch (\Throwable $e) {}
+        $totalRekomOlahraga = RekomendasiOlahraga::where('coach_id', $coach->id)->count();
 
-        $totalRekomMakanan = 0;
-        try {
-            $totalRekomMakanan = RekomendasiMakanan::where('coach_id', $coach->id)->count();
-        } catch (\Throwable $e) {}
+        $menungguResponsCount = Schema::hasColumn('rekomendasi_olahraga', 'status_respons')
+            ? RekomendasiOlahraga::where('coach_id', $coach->id)
+                ->where('status_respons', 'menunggu')
+                ->count()
+            : RekomendasiOlahraga::where('coach_id', $coach->id)
+                ->where('status', 'belum')
+                ->count();
 
         $unreadNotif = 0;
         try {
@@ -160,13 +169,41 @@ class MobileCoachController extends Controller
                 ->count();
         } catch (\Throwable $e) {}
 
-        $klienList = $activeRels
+        $activeUserIds = $activeRels->pluck('user_id')->all();
+
+        $pesertaList = $activeRels
             ->map(function ($r) {
                 $user = Akun::where('id_akun', $r->user_id)->first();
-                return $user ? $this->formatClientSummary($user, $r) : null;
+                return $user ? $this->formatParticipantSummary($user, $r) : null;
             })
             ->filter()
             ->values();
+
+        // Aktivitas terbaru hanya dari peserta yang terhubung aktif dengan pelatih ini
+        $aktivitasTerbaru = collect();
+        if (!empty($activeUserIds) && Schema::hasTable('riwayat_olahraga')) {
+            try {
+                $aktivitasTerbaru = DB::table('riwayat_olahraga')
+                    ->join('akun', 'riwayat_olahraga.id_akun', '=', 'akun.id_akun')
+                    ->leftJoin('jenis_olahraga', 'riwayat_olahraga.id_jenis', '=', 'jenis_olahraga.id_jenis')
+                    ->whereIn('riwayat_olahraga.id_akun', $activeUserIds)
+                    ->orderByDesc('riwayat_olahraga.tanggal_waktu')
+                    ->limit(5)
+                    ->select(
+                        'riwayat_olahraga.id_riwayat',
+                        'akun.id_akun as user_id',
+                        'akun.nama_lengkap as nama_peserta',
+                        'jenis_olahraga.nama_jenis as jenis_olahraga',
+                        'riwayat_olahraga.jarak_km',
+                        'riwayat_olahraga.durasi_waktu',
+                        'riwayat_olahraga.kalori_terbakar',
+                        'riwayat_olahraga.tanggal_waktu'
+                    )
+                    ->get();
+            } catch (\Throwable $e) {
+                $aktivitasTerbaru = collect();
+            }
+        }
 
         return response()->json([
             'success' => true,
@@ -186,19 +223,22 @@ class MobileCoachController extends Controller
                     'foto_profil'       => $this->resolveFotoUrl($akun->foto_profil),
                 ],
                 'statistik' => [
-                    'jumlah_klien_aktif'      => $klienList->count(),
+                    'jumlah_peserta_aktif'    => $pesertaList->count(),
+                    'jumlah_klien_aktif'      => $pesertaList->count(), // Kompatibilitas mundur
                     'permintaan_pending'      => $pendingCount,
                     'total_rekom_olahraga'    => $totalRekomOlahraga,
-                    'total_rekom_makanan'     => $totalRekomMakanan,
+                    'menunggu_respons'        => $menungguResponsCount,
                     'notifikasi_belum_dibaca' => $unreadNotif,
                 ],
-                'klien_terhubung' => $klienList,
+                'aktivitas_terbaru' => $aktivitasTerbaru,
+                'peserta_terhubung' => $pesertaList,
+                'klien_terhubung'   => $pesertaList, // Kompatibilitas mundur
             ],
         ]);
     }
 
     /**
-     * 2. DAFTAR PENGGUNA YANG TERHUBUNG & PERMINTAAN PENDAMPINGAN
+     * 2. DAFTAR PESERTA LATIHAN YANG TERHUBUNG & PERMINTAAN PENDAMPINGAN
      */
     public function indexKlien(Request $request)
     {
@@ -210,7 +250,7 @@ class MobileCoachController extends Controller
             ->get()
             ->map(function ($r) {
                 $user = Akun::where('id_akun', $r->user_id)->first();
-                return $user ? $this->formatClientSummary($user, $r) : null;
+                return $user ? $this->formatParticipantSummary($user, $r) : null;
             })
             ->filter()
             ->values();
@@ -221,7 +261,7 @@ class MobileCoachController extends Controller
             ->get()
             ->map(function ($r) {
                 $user = Akun::where('id_akun', $r->user_id)->first();
-                return $user ? $this->formatClientSummary($user, $r) : null;
+                return $user ? $this->formatParticipantSummary($user, $r) : null;
             })
             ->filter()
             ->values();
@@ -236,7 +276,7 @@ class MobileCoachController extends Controller
     }
 
     /**
-     * 2B. TERIMA / TOLAK PERMINTAAN PENDAMPINGAN DARI USER
+     * 2B. TERIMA / TOLAK PERMINTAAN PENDAMPINGAN DARI PESERTA
      */
     public function respondPermintaanKlien(Request $request, $relasiId)
     {
@@ -258,18 +298,19 @@ class MobileCoachController extends Controller
         return response()->json([
             'success' => true,
             'message' => $validated['aksi'] === 'approve'
-                ? 'Permintaan pendampingan ' . ($user?->nama_lengkap ?? 'Pengguna') . ' telah disetujui!'
-                : 'Permintaan pendampingan ditolak.',
+                ? 'Permintaan pendampingan ' . ($user?->nama_lengkap ?? 'Peserta') . ' telah disetujui!'
+                : 'Permintaan pendampingan peserta ditolak.',
         ]);
     }
 
     /**
-     * 2C. DETAIL PROFIL & PROGRES PENGGUNA YANG DIDAMPINGI
+     * 2C. DETAIL PROFIL & PERKEMBANGAN LATIHAN PESERTA
      */
     public function detailKlien(Request $request, $userId)
     {
         $coach = $this->getCoach($request);
 
+        // Pastikan pelatih HANYA bisa mengakses peserta yang memiliki hubungan dengannya
         $relasi = CoachUser::where('coach_id', $coach->id)
             ->where('user_id', $userId)
             ->whereIn('status', ['active', 'pending'])
@@ -317,19 +358,13 @@ class MobileCoachController extends Controller
             ->orderByDesc('id')
             ->get();
 
-        $rekomMakanan = RekomendasiMakanan::where('coach_id', $coach->id)
-            ->where('user_id', $user->id_akun)
-            ->orderByDesc('id')
-            ->get();
-
         return response()->json([
             'success' => true,
             'data'    => [
-                'profil'               => $this->formatClientSummary($user, $relasi),
+                'profil'               => $this->formatParticipantSummary($user, $relasi),
                 'riwayat_olahraga'     => $riwayatOlahraga,
                 'riwayat_berat'        => $riwayatBerat,
                 'rekomendasi_olahraga' => $rekomOlahraga,
-                'rekomendasi_makanan'  => $rekomMakanan,
             ],
         ]);
     }
@@ -349,22 +384,26 @@ class MobileCoachController extends Controller
         }
 
         $items = $query->get()->map(function ($item) {
-            $namaUser = Akun::where('id_akun', $item->user_id)->value('nama_lengkap') ?? 'Pengguna';
+            $namaUser = Akun::where('id_akun', $item->user_id)->value('nama_lengkap') ?? 'Peserta';
             return [
-                'id'            => $item->id,
-                'coach_id'      => $item->coach_id,
-                'user_id'       => $item->user_id,
-                'nama_user'     => $namaUser,
-                'nama_olahraga' => $item->nama_olahraga,
-                'deskripsi'     => $item->deskripsi,
-                'tanggal'       => $item->tanggal?->toDateString() ?? $item->tanggal,
-                'waktu'         => $item->waktu,
-                'durasi'        => $item->durasi,
-                'intensitas'    => $item->intensitas,
-                'target'        => $item->target,
-                'catatan'       => $item->catatan,
-                'status'        => $item->status,
-                'created_at'    => $item->created_at?->toIso8601String(),
+                'id'              => $item->id,
+                'coach_id'        => $item->coach_id,
+                'user_id'         => $item->user_id,
+                'nama_peserta'    => $namaUser,
+                'nama_user'       => $namaUser,
+                'nama_olahraga'   => $item->nama_olahraga,
+                'deskripsi'       => $item->deskripsi,
+                'tanggal'         => $item->tanggal?->toDateString() ?? $item->tanggal,
+                'waktu'           => $item->waktu,
+                'durasi'          => $item->durasi,
+                'intensitas'      => $item->intensitas,
+                'target'          => $item->target,
+                'catatan'         => $item->catatan,
+                'status'          => $item->status,
+                'status_respons'  => $item->status_respons ?? 'menunggu',
+                'catatan_peserta' => $item->catatan_peserta,
+                'direspons_pada'  => $item->direspons_pada?->toIso8601String(),
+                'created_at'      => $item->created_at?->toIso8601String(),
             ];
         });
 
@@ -387,15 +426,15 @@ class MobileCoachController extends Controller
             'catatan'       => ['nullable', 'string', 'max:1000'],
         ]);
 
-        if (!$this->ensureActiveClient($coach, (int) $validated['user_id'])) {
+        if (!$this->ensureActiveParticipant($coach, (int) $validated['user_id'])) {
             return response()->json([
                 'success' => false,
-                'message' => 'Pengguna belum terhubung aktif dengan Coach ini.',
+                'message' => 'Peserta belum terhubung aktif dengan Pelatih ini.',
             ], 403);
         }
 
         $rekom = DB::transaction(function () use ($coach, $validated) {
-            $rekom = RekomendasiOlahraga::create([
+            $payload = [
                 'coach_id'      => $coach->id,
                 'user_id'       => $validated['user_id'],
                 'nama_olahraga' => $validated['nama_olahraga'],
@@ -407,7 +446,13 @@ class MobileCoachController extends Controller
                 'target'        => $validated['target'] ?? "{$validated['nama_olahraga']} {$validated['durasi']} menit",
                 'catatan'       => $validated['catatan'] ?? null,
                 'status'        => 'belum',
-            ]);
+            ];
+
+            if (Schema::hasColumn('rekomendasi_olahraga', 'status_respons')) {
+                $payload['status_respons'] = 'menunggu';
+            }
+
+            $rekom = RekomendasiOlahraga::create($payload);
 
             $jenis = JenisOlahraga::where('nama_jenis', 'like', "%{$validated['nama_olahraga']}%")->first()
                 ?? JenisOlahraga::first()
@@ -429,7 +474,7 @@ class MobileCoachController extends Controller
 
             Notifikasi::create([
                 'id_jadwal'     => $jadwal->id_jadwal,
-                'pesan'         => "Rekomendasi jadwal olahraga dari Coach {$coach->nama}: {$labelTugas} pukul {$validated['waktu']}.",
+                'pesan'         => "Rekomendasi jadwal olahraga baru dari Pelatih {$coach->nama}: {$labelTugas} pukul {$validated['waktu']}. Silakan konfirmasi jadwal.",
                 'waktu_kirim'   => now(),
                 'status_dibaca' => false,
             ]);
@@ -439,7 +484,7 @@ class MobileCoachController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Rekomendasi jadwal olahraga berhasil dikirim ke pengguna!',
+            'message' => 'Rekomendasi jadwal olahraga berhasil dikirim ke peserta!',
             'data'    => $rekom,
         ], 201);
     }
@@ -462,6 +507,13 @@ class MobileCoachController extends Controller
             'target'        => ['nullable', 'string', 'max:200'],
             'catatan'       => ['nullable', 'string', 'max:1000'],
         ]);
+        
+
+        // Jika sebelumnya ditolak peserta dan diedit pelatih, reset status respons ke menunggu
+        if (Schema::hasColumn('rekomendasi_olahraga', 'status_respons') && $rekom->status_respons === 'ditolak') {
+            $validated['status_respons'] = 'menunggu';
+            $validated['catatan_peserta'] = null;
+        }
 
         $rekom->update($validated);
 
@@ -503,7 +555,7 @@ class MobileCoachController extends Controller
     }
 
     /**
-     * 4. REKOMENDASI MAKANAN DIET (INDEX, STORE, UPDATE, DESTROY)
+     * 4. REKOMENDASI MAKANAN DIET (INDEX, STORE, UPDATE, DESTROY - Tetap dipertahankan)
      */
     public function indexRekomendasiMakanan(Request $request)
     {
@@ -517,11 +569,12 @@ class MobileCoachController extends Controller
         }
 
         $items = $query->get()->map(function ($item) {
-            $namaUser = Akun::where('id_akun', $item->user_id)->value('nama_lengkap') ?? 'Pengguna';
+            $namaUser = Akun::where('id_akun', $item->user_id)->value('nama_lengkap') ?? 'Peserta';
             return [
                 'id'             => $item->id,
                 'coach_id'       => $item->coach_id,
                 'user_id'        => $item->user_id,
+                'nama_peserta'   => $namaUser,
                 'nama_user'      => $namaUser,
                 'nama_makanan'   => $item->nama_makanan,
                 'kategori'       => $item->kategori,
@@ -556,10 +609,10 @@ class MobileCoachController extends Controller
             'catatan'        => ['nullable', 'string', 'max:1000'],
         ]);
 
-        if (!$this->ensureActiveClient($coach, (int) $validated['user_id'])) {
+        if (!$this->ensureActiveParticipant($coach, (int) $validated['user_id'])) {
             return response()->json([
                 'success' => false,
-                'message' => 'Pengguna belum terhubung aktif dengan Coach ini.',
+                'message' => 'Peserta belum terhubung aktif dengan Pelatih ini.',
             ], 403);
         }
 
@@ -579,7 +632,7 @@ class MobileCoachController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Rekomendasi makanan diet berhasil ditambahkan!',
+            'message' => 'Rekomendasi nutrisi berhasil ditambahkan!',
             'data'    => $makanan,
         ], 201);
     }
@@ -608,7 +661,7 @@ class MobileCoachController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Rekomendasi makanan diet berhasil diperbarui.',
+            'message' => 'Rekomendasi nutrisi berhasil diperbarui.',
             'data'    => $makanan->fresh(),
         ]);
     }
@@ -625,12 +678,12 @@ class MobileCoachController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Rekomendasi makanan diet berhasil dihapus.',
+            'message' => 'Rekomendasi nutrisi berhasil dihapus.',
         ]);
     }
 
     /**
-     * 5. NOTIFIKASI & PROFIL COACH
+     * 5. NOTIFIKASI & PROFIL PELATIH
      */
     public function notifikasi(Request $request)
     {
@@ -687,7 +740,7 @@ class MobileCoachController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Profil Coach berhasil diperbarui!',
+            'message' => 'Profil Pelatih berhasil diperbarui!',
             'coach'   => $coach->fresh(),
         ]);
     }

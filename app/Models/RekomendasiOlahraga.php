@@ -20,11 +20,14 @@ class RekomendasiOlahraga extends Model
         'target',
         'catatan',
         'status',
+        'status_respons',
+        'catatan_peserta',
+        'direspons_pada',
     ];
 
     protected $casts = [
         'tanggal' => 'date',
-        'durasi'  => 'integer',
+        'direspons_pada' => 'datetime',
     ];
 
     public function coach()
@@ -35,10 +38,5 @@ class RekomendasiOlahraga extends Model
     public function user()
     {
         return $this->belongsTo(Akun::class, 'user_id', 'id_akun');
-    }
-
-    public function jadwalOlahraga()
-    {
-        return $this->hasOne(JadwalOlahraga::class, 'id_rekomendasi_olahraga', 'id');
     }
 }

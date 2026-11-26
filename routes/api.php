@@ -22,10 +22,10 @@ Route::middleware('auth:sanctum')->group(function () {
         ]);
     });
 
-    // Cek status verifikasi Coach (dapat diakses Coach berstatus pending/rejected)
+    // Cek status verifikasi Pelatih (dapat diakses Pelatih berstatus pending/rejected)
     Route::get('/mobile/coach/verification-status', [MobileAuthController::class, 'verificationStatus']);
 
-    // ── ENDPOINT USER ──────────────────────────────────────────────
+    // ── ENDPOINT PESERTA (USER) ────────────────────────────────────
     Route::get('/mobile/dashboard', [MobileDataController::class, 'dashboard']);
     Route::get('/mobile/aktivitas', [MobileDataController::class, 'indexAktivitas']);
     Route::post('/mobile/aktivitas', [MobileDataController::class, 'storeAktivitas']);
@@ -43,12 +43,13 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/mobile/notifikasi', [MobileDataController::class, 'notifikasi']);
     Route::post('/mobile/notifikasi/baca', [MobileDataController::class, 'tandaiNotifikasiDibaca']);
 
-    // Pendampingan Coach & Rekomendasi di sisi User
+    // Pendampingan Pelatih & Rekomendasi di sisi Peserta
     Route::get('/mobile/coaches', [MobileDataController::class, 'coachesForUser']);
     Route::post('/mobile/coaches/{coachId}/request', [MobileDataController::class, 'requestCoach']);
     Route::get('/mobile/rekomendasi-coach', [MobileDataController::class, 'rekomendasiDariCoach']);
+    Route::post('/mobile/rekomendasi-olahraga/{id}/respons', [MobileDataController::class, 'responsRekomendasiOlahraga']);
 
-    // ── ENDPOINT KHUSUS COACH TERVERIFIKASI (APPROVED) ─────────────
+    // ── ENDPOINT KHUSUS PELATIH TERVERIFIKASI (APPROVED) ───────────
     Route::prefix('mobile/coach')->middleware('coach.approved')->group(function () {
         Route::get('/dashboard', [MobileCoachController::class, 'dashboard']);
         Route::get('/klien', [MobileCoachController::class, 'indexKlien']);
@@ -67,7 +68,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::put('/rekomendasi-makanan/{id}', [MobileCoachController::class, 'updateRekomendasiMakanan']);
         Route::delete('/rekomendasi-makanan/{id}', [MobileCoachController::class, 'destroyRekomendasiMakanan']);
 
-        // Notifikasi & Profil Coach
+        // Notifikasi & Profil Pelatih
         Route::get('/notifikasi', [MobileCoachController::class, 'notifikasi']);
         Route::post('/notifikasi/baca', [MobileCoachController::class, 'tandaiNotifikasiDibaca']);
         Route::post('/profile/update', [MobileCoachController::class, 'updateProfile']);
