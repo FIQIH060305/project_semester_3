@@ -10,7 +10,6 @@ use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\User\DashboardController;
 use App\Http\Controllers\User\EdukasiController;
 use App\Http\Controllers\User\NotifikasiController;
-use App\Http\Controllers\User\ProfileController;
 use App\Http\Controllers\User\RekapController;
 use Illuminate\Support\Facades\Route;
 
@@ -38,9 +37,7 @@ Route::prefix('user')->name('user.')->middleware('is.user')->group(function () {
     Route::post('/ulasan-pelatih', [DashboardController::class, 'storeUlasanPelatih'])->name('ulasan.store');
     Route::get('/edukasi', [EdukasiController::class, 'index'])->name('edukasi.index');
     Route::get('/rekap', [RekapController::class, 'index'])->name('rekap.index');
-    Route::get('/profile', [ProfileController::class, 'show'])->name('profile.show');
-    Route::get('/profile/edit', [ProfileController::class, 'edit'])->name('profile.edit');
-    Route::post('/profile', [ProfileController::class, 'update'])->name('profile.update');
+    Route::get('/rekap/unduh-pdf', [RekapController::class, 'unduhPdf'])->name('rekap.pdf');
     Route::get('/notifikasi', [NotifikasiController::class, 'index'])->name('notifikasi.index');
     Route::post('/notifikasi/{id}/dibaca', [NotifikasiController::class, 'markAsRead'])->name('notifikasi.read');
 });

@@ -5,7 +5,7 @@
 
 @section('content')
 @if (session('success'))
-    <div class="mb-6 p-4 rounded-2xl bg-green-50 border border-green-200 text-green-700 text-sm font-semibold flex items-center gap-2">
+    <div class="mb-5 p-3.5 sm:p-4 rounded-2xl bg-green-50 border border-green-200 text-green-700 text-xs sm:text-sm font-semibold flex items-center gap-2">
         <svg class="w-5 h-5 text-green-600 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
         </svg>
@@ -13,20 +13,20 @@
     </div>
 @endif
 
-<div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-5 sm:gap-6">
 
     <!-- Kolom Kiri: Daftar Konten -->
-    <div class="lg:col-span-2 bg-white border border-brand-border rounded-3xl p-6 shadow-sm">
-        <div class="flex items-center justify-between mb-5">
-            <h2 class="text-base font-extrabold text-gray-800">Daftar Konten</h2>
+    <div class="lg:col-span-2 bg-white border border-brand-border rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-sm">
+        <div class="flex items-center justify-between mb-4 sm:mb-5">
+            <h2 class="text-sm sm:text-base font-extrabold text-gray-800">Daftar Konten</h2>
             <span class="text-xs font-bold text-gray-400">Total: {{ $kontenList->count() }} Konten</span>
         </div>
 
         <div class="space-y-3">
             @forelse ($kontenList as $konten)
-                <div class="flex items-center justify-between gap-4 p-4 rounded-2xl border border-brand-border hover:border-brand/30 hover:shadow-sm transition bg-white">
-                    <div class="flex items-center gap-4 min-w-0">
-                        <div class="w-16 h-16 rounded-xl bg-brand-bg border border-brand-border flex items-center justify-center overflow-hidden shrink-0">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 p-3.5 sm:p-4 rounded-2xl border border-brand-border hover:border-brand/30 hover:shadow-sm transition bg-white">
+                    <div class="flex items-center gap-3 sm:gap-4 min-w-0">
+                        <div class="w-14 h-14 sm:w-16 sm:h-16 rounded-xl bg-brand-bg border border-brand-border flex items-center justify-center overflow-hidden shrink-0">
                             @php
                                 $ytThumbnail = null;
                                 if ($konten->url_video_youtube && in_array($konten->tipe_konten, ['video_olahraga', 'video_resep'])) {
@@ -38,30 +38,28 @@
                             @endphp
 
                             @if ($ytThumbnail)
-                                <!-- Thumbnail Otomatis dari YouTube -->
                                 <img src="{{ $ytThumbnail }}" class="w-full h-full object-cover">
                             @elseif ($konten->thumbnail)
-                                <!-- Thumbnail dari Upload (Artikel) -->
                                 <img src="{{ asset('storage/' . $konten->thumbnail) }}" class="w-full h-full object-cover">
                             @else
-                                <span class="text-gray-400 text-[10px] font-bold uppercase">No Image</span>
+                                <span class="text-gray-400 text-[10px] font-bold uppercase text-center px-1">No Image</span>
                             @endif
                         </div>
-                        <div class="min-w-0">
+                        <div class="min-w-0 flex-1">
                             <span class="inline-block text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full bg-brand/10 text-brand mb-1">
                                 {{ str_replace('_', ' ', $konten->tipe_konten) }}
                             </span>
-                            <p class="text-sm font-bold text-gray-800 truncate leading-snug">{{ $konten->judul }}</p>
-                            <div class="flex items-center gap-2 mt-0.5 flex-wrap">
+                            <p class="text-xs sm:text-sm font-bold text-gray-800 line-clamp-2 sm:truncate leading-snug">{{ $konten->judul }}</p>
+                            <div class="flex items-center gap-2 mt-1 flex-wrap">
                                 @if($konten->kategori)
-                                    <span class="text-xs text-gray-400 truncate">{{ $konten->kategori }}</span>
+                                    <span class="text-[11px] sm:text-xs text-gray-400 truncate max-w-[140px]">{{ $konten->kategori }}</span>
                                     <span class="text-gray-300">•</span>
                                 @endif
                                 @if($konten->tanggal_publish)
                                     @php
                                         $isMasaDepan = \Carbon\Carbon::parse($konten->tanggal_publish)->isAfter(today());
                                     @endphp
-                                    <span class="text-[11px] font-semibold {{ $isMasaDepan ? 'text-amber-600 bg-amber-50 px-2 py-0.5 rounded-md' : 'text-gray-400' }}">
+                                    <span class="text-[10px] sm:text-[11px] font-semibold {{ $isMasaDepan ? 'text-amber-600 bg-amber-50 px-2 py-0.5 rounded-md' : 'text-gray-400' }}">
                                         {{ $isMasaDepan ? 'Terjadwal: ' : 'Publish: ' }}{{ \Carbon\Carbon::parse($konten->tanggal_publish)->translatedFormat('d M Y') }}
                                     </span>
                                 @endif
@@ -69,22 +67,20 @@
                         </div>
                     </div>
 
-                    <!-- Tombol Aksi -->
-                    <div class="flex items-center gap-2 shrink-0">
-                        <!-- Tombol Edit (Biru) -->
+                    <!-- Tombol Aksi (Full-width sejajar di HP, kompak di Desktop) -->
+                    <div class="grid grid-cols-2 sm:flex items-center gap-2 pt-2.5 sm:pt-0 border-t sm:border-t-0 border-brand-border shrink-0">
                         <a href="{{ route('admin.konten.edit', $konten->id_konten) }}" 
-                           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-brand hover:bg-brand-dark text-white text-xs font-bold shadow-sm shadow-brand/20 transition active:scale-95">
+                           class="inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-xl bg-brand hover:bg-brand-dark text-white text-xs font-bold shadow-sm shadow-brand/20 transition active:scale-95">
                             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                             </svg>
                             Edit
                         </a>
 
-                        <!-- Tombol Hapus (Merah) -->
                         <form id="deleteForm-{{ $konten->id_konten }}" action="{{ route('admin.konten.destroy', $konten->id_konten) }}" method="POST" class="inline">
                             @csrf
                             <button type="button" onclick="openDeleteModal('{{ $konten->id_konten }}', '{{ addslashes($konten->judul) }}')"
-                                    class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-500 hover:bg-red-600 text-white text-xs font-bold shadow-sm shadow-red-500/20 transition active:scale-95">
+                                    class="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-xl bg-red-500 hover:bg-red-600 text-white text-xs font-bold shadow-sm shadow-red-500/20 transition active:scale-95">
                                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                                 </svg>
@@ -94,17 +90,17 @@
                     </div>
                 </div>
             @empty
-                <div class="text-center py-12 border border-dashed border-brand-border rounded-2xl">
+                <div class="text-center py-10 border border-dashed border-brand-border rounded-2xl px-4">
                     <p class="text-xs font-semibold text-gray-400">Belum ada konten tersimpan.</p>
-                    <p class="text-[11px] text-gray-400 mt-0.5">Gunakan formulir di samping untuk menambahkan konten baru.</p>
+                    <p class="text-[11px] text-gray-400 mt-0.5">Gunakan formulir untuk menambahkan konten baru.</p>
                 </div>
             @endforelse
         </div>
     </div>
 
     <!-- Kolom Kanan: Form Tambah Konten -->
-    <div class="bg-white border border-brand-border rounded-3xl p-6 shadow-sm h-fit">
-        <h2 class="text-base font-extrabold text-gray-800 mb-4">Tambah Konten Baru</h2>
+    <div class="bg-white border border-brand-border rounded-2xl sm:rounded-3xl p-4 sm:p-6 shadow-sm h-fit">
+        <h2 class="text-sm sm:text-base font-extrabold text-gray-800 mb-4">Tambah Konten Baru</h2>
 
         @if ($errors->any())
             <div class="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-600 text-xs">
@@ -225,11 +221,11 @@ function toggleFields() {
     if (tipeSelect.value === 'artikel') {
         fieldYoutube.classList.add('hidden');
         fieldArtikel.classList.remove('hidden');
-        fieldThumbnail.classList.remove('hidden'); // Tampilkan thumbnail untuk Artikel
+        fieldThumbnail.classList.remove('hidden');
     } else {
         fieldYoutube.classList.remove('hidden');
         fieldArtikel.classList.add('hidden');
-        fieldThumbnail.classList.add('hidden'); // Sembunyikan thumbnail untuk Video Olahraga & Resep
+        fieldThumbnail.classList.add('hidden');
     }
 }
 tipeSelect.addEventListener('change', toggleFields);
@@ -250,7 +246,6 @@ document.getElementById('ytInput').addEventListener('input', function () {
     }
 });
 
-// ===== Modal konfirmasi hapus =====
 let formIdToDelete = null;
 
 function openDeleteModal(id, judul) {
