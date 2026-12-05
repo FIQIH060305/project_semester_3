@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\User;
 
 use App\Http\Controllers\Controller;
+use App\Models\CoachNotifikasi;
 use App\Models\CoachReview;
 use App\Models\CoachUser;
 use App\Models\Notifikasi;
@@ -67,23 +68,51 @@ class DashboardController extends Controller
             );
         }
 
-        // 4. Pelatih yang mendampingi peserta & Ulasan + Balasan Admin
-        $pelatihPendamping = CoachUser::with('coach')
+        // 4. Program pendampingan aktif/pending & riwayat program selesai beserta ulasan
+        $programBerjalan = CoachUser::with([
+                'coach' => function ($q) {
+                    $q->with(['akun', 'reviews.user'])
+                      ->withCount('reviews')
+                      ->withAvg('reviews', 'rating');
+                },
+            ])
             ->where('user_id', $akun->id_akun)
-            ->where('status', 'active')
+            ->whereIn('status', ['active', 'pending'])
+            ->orderByRaw("FIELD(status, 'active', 'pending')")
+            ->latest('id')
             ->get()
-            ->pluck('coach')
-            ->filter()
-            ->unique('id')
+            ->filter(fn ($rel) => $rel->coach !== null)
             ->values();
 
-        $ulasanSaya = Schema::hasTable('coach_reviews')
-            ? CoachReview::with('coach')
-                ->where('user_id', $akun->id_akun)
-                ->latest()
-                ->get()
-                ->keyBy('coach_id')
-            : collect();
+        $programSelesai = CoachUser::with([
+                'coach' => function ($q) {
+                    $q->with(['akun', 'reviews.user'])
+                      ->withCount('reviews')
+                      ->withAvg('reviews', 'rating');
+                },
+                'review',
+            ])
+            ->where('user_id', $akun->id_akun)
+            ->where('status', 'completed')
+            ->orderByDesc('completed_at')
+            ->orderByDesc('id')
+            ->get()
+            ->filter(fn ($rel) => $rel->coach !== null)
+            ->map(function ($rel) use ($akun) {
+                // Kompatibilitas ulasan lama sebelum migrasi coach_user_id
+                if (!$rel->review && Schema::hasTable('coach_reviews')) {
+                    $legacy = CoachReview::where('coach_id', $rel->coach_id)
+                        ->where('user_id', $akun->id_akun)
+                        ->whereNull('coach_user_id')
+                        ->first();
+                    if ($legacy) {
+                        $legacy->update(['coach_user_id' => $rel->id]);
+                        $rel->setRelation('review', $legacy);
+                    }
+                }
+                return $rel;
+            })
+            ->values();
 
         return view('user.dashboard', compact(
             'akun', 'target', 'beratTerakhir',
@@ -91,47 +120,143 @@ class DashboardController extends Controller
             'notifikasiBelumDibaca',
             'progresTarget', 'sudahTurun', 'totalSesiBulanIni',
             'labels7Hari', 'data7Hari',
-            'pelatihPendamping', 'ulasanSaya'
+            'programBerjalan', 'programSelesai'
         ));
     }
 
+    /**
+     * Peserta menandai program pendampingan aktif sebagai selesai
+     */
+    public function selesaikanProgram($relasiId)
+    {
+        $akun = Auth::guard('web')->user();
+
+        $relasi = CoachUser::with('coach')
+            ->where('id', $relasiId)
+            ->where('user_id', $akun->id_akun)
+            ->firstOrFail();
+
+        if ($relasi->status !== 'active') {
+            return redirect()->back()
+                ->with('error', 'Hanya program pendampingan yang sedang aktif yang dapat diselesaikan.');
+        }
+
+        $relasi->update([
+            'status'       => 'completed',
+            'completed_at' => now(),
+        ]);
+
+        if ($relasi->coach) {
+            CoachNotifikasi::create([
+                'coach_id' => $relasi->coach->id,
+                'judul'    => 'Program Pendampingan Selesai',
+                'pesan'    => "{$akun->nama_lengkap} telah menandai program pendampingan selesai.",
+                'tipe'     => 'peserta',
+            ]);
+        }
+
+        return redirect()->back()
+            ->with('success', 'Program pendampingan telah selesai! Sekarang kamu dapat memberikan rating dan ulasan untuk pelatihmu.');
+    }
+
+    /**
+     * Simpan rating & ulasan baru untuk program pendampingan yang sudah selesai
+     */
     public function storeUlasanPelatih(Request $request)
     {
         $akun = Auth::guard('web')->user();
 
         $validated = $request->validate([
-            'coach_id' => ['required', 'integer', 'exists:coaches,id'],
-            'rating'   => ['required', 'integer', 'min:1', 'max:5'],
-            'ulasan'   => ['nullable', 'string', 'max:1000'],
+            'coach_user_id' => ['required', 'integer', 'exists:coach_user,id'],
+            'rating'        => ['required', 'integer', 'min:1', 'max:5'],
+            'ulasan'        => ['nullable', 'string', 'max:1000'],
         ], [
             'rating.required' => 'Silakan pilih rating 1 sampai 5 bintang.',
             'rating.min'      => 'Rating minimal 1 bintang.',
             'rating.max'      => 'Rating maksimal 5 bintang.',
         ]);
 
-        // Pastikan peserta hanya bisa menilai pelatih yang mendampinginya secara aktif
-        $terhubung = CoachUser::where('user_id', $akun->id_akun)
-            ->where('coach_id', $validated['coach_id'])
-            ->where('status', 'active')
-            ->exists();
+        $relasi = CoachUser::where('id', $validated['coach_user_id'])
+            ->where('user_id', $akun->id_akun)
+            ->firstOrFail();
 
-        if (!$terhubung) {
+        if ($relasi->status !== 'completed') {
             return redirect()->back()
-                ->with('error', 'Kamu hanya dapat memberikan ulasan kepada Pelatih yang mendampingimu.');
+                ->with('error', 'Ulasan hanya dapat dikirim setelah program pendampingan ditandai selesai.');
         }
 
-        CoachReview::updateOrCreate(
-            [
-                'coach_id' => $validated['coach_id'],
-                'user_id'  => $akun->id_akun,
-            ],
-            [
+        $existing = CoachReview::where('coach_user_id', $relasi->id)->first();
+        if ($existing) {
+            $existing->update([
                 'rating' => (int) $validated['rating'],
-                'ulasan' => isset($validated['ulasan']) ? trim($validated['ulasan']) : null,
-            ]
-        );
+                'ulasan' => isset($validated['ulasan']) && trim($validated['ulasan']) !== ''
+                    ? trim($validated['ulasan'])
+                    : null,
+            ]);
+
+            return redirect()->back()
+                ->with('success', 'Rating dan ulasanmu untuk Pelatih berhasil diperbarui.');
+        }
+
+        CoachReview::create([
+            'coach_user_id' => $relasi->id,
+            'coach_id'      => $relasi->coach_id,
+            'user_id'       => $akun->id_akun,
+            'rating'        => (int) $validated['rating'],
+            'ulasan'        => isset($validated['ulasan']) && trim($validated['ulasan']) !== ''
+                ? trim($validated['ulasan'])
+                : null,
+        ]);
 
         return redirect()->back()
-            ->with('success', 'Terima kasih! Rating dan ulasanmu untuk Pelatih berhasil disimpan.');
+            ->with('success', 'Terima kasih! Rating dan ulasanmu untuk Pelatih berhasil dikirim.');
+    }
+
+    /**
+     * Edit rating & ulasan milik sendiri
+     */
+    public function updateUlasanPelatih(Request $request, $ulasanId)
+    {
+        $akun = Auth::guard('web')->user();
+
+        $validated = $request->validate([
+            'rating' => ['required', 'integer', 'min:1', 'max:5'],
+            'ulasan' => ['nullable', 'string', 'max:1000'],
+        ], [
+            'rating.required' => 'Silakan pilih rating 1 sampai 5 bintang.',
+            'rating.min'      => 'Rating minimal 1 bintang.',
+            'rating.max'      => 'Rating maksimal 5 bintang.',
+        ]);
+
+        $review = CoachReview::where('id', $ulasanId)
+            ->where('user_id', $akun->id_akun)
+            ->firstOrFail();
+
+        $review->update([
+            'rating' => (int) $validated['rating'],
+            'ulasan' => isset($validated['ulasan']) && trim($validated['ulasan']) !== ''
+                ? trim($validated['ulasan'])
+                : null,
+        ]);
+
+        return redirect()->back()
+            ->with('success', 'Ulasan berhasil diperbarui.');
+    }
+
+    /**
+     * Hapus ulasan milik sendiri
+     */
+    public function destroyUlasanPelatih($ulasanId)
+    {
+        $akun = Auth::guard('web')->user();
+
+        $review = CoachReview::where('id', $ulasanId)
+            ->where('user_id', $akun->id_akun)
+            ->firstOrFail();
+
+        $review->delete();
+
+        return redirect()->back()
+            ->with('success', 'Ulasan berhasil dihapus.');
     }
 }

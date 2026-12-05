@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Coach;
 use App\Models\CoachNotifikasi;
+use App\Models\CoachReview;
 use App\Models\CoachUser;
 use App\Models\JadwalOlahraga;
 use App\Models\JenisOlahraga;
@@ -31,6 +32,64 @@ class MobileDataController extends Controller
         return str_starts_with($path, 'http')
             ? $path
             : asset('storage/' . ltrim($path, '/'));
+    }
+
+    /**
+     * Helper: Format profil publik Coach (tanpa mengekspos KTP/Ijazah/Sertifikat privat)
+     */
+    private function formatPublicCoach(Coach $coach, ?string $statusHubungan = null, ?int $relasiId = null): array
+    {
+        $totalUlasan = $coach->reviews()->count();
+        $avgRating = $totalUlasan > 0
+            ? round((float) $coach->reviews()->avg('rating'), 1)
+            : 0.0;
+
+        return [
+            'id'                   => $coach->id,
+            'nama'                 => $coach->nama,
+            'jenis_kelamin'        => $coach->jenis_kelamin,
+            'usia'                 => $coach->usia,
+            'no_hp'                => $coach->no_hp,
+            'alamat'               => $coach->alamat,
+            'spesialisasi'         => $coach->spesialisasi ?? 'Pelatih Olahraga Kebugaran',
+            'spesialisasi_list'    => $coach->spesialisasi_list,
+            'pendidikan_terakhir'  => $coach->pendidikan_terakhir,
+            'lama_pengalaman'      => $coach->lama_pengalaman,
+            'deskripsi_pengalaman' => $coach->deskripsi_pengalaman ?? $coach->bio ?? 'Siap mendampingi program latihan dan target kebugaranmu secara terarah.',
+            'bio'                  => $coach->deskripsi_pengalaman ?? $coach->bio ?? 'Siap mendampingi program latihan dan target kebugaranmu secara terarah.',
+            'foto_profil'          => $coach->foto_profil_url,
+            'has_sertifikat'       => !empty($coach->file_sertifikat),
+            'jumlah_peserta'       => $coach->activeClients()->count(),
+            'jumlah_klien'         => $coach->activeClients()->count(),
+            'total_selesai'        => $coach->completedClients()->count(),
+            'rating_rata_rata'     => $avgRating,
+            'total_ulasan'         => $totalUlasan,
+            'status_hubungan'      => $statusHubungan,
+            'relasi_id'            => $relasiId,
+        ];
+    }
+
+    /**
+     * Helper: Format 1 item ulasan Coach
+     */
+    private function formatReviewItem(CoachReview $rev, int $currentUserId): array
+    {
+        return [
+            'id'             => $rev->id,
+            'coach_id'       => $rev->coach_id,
+            'coach_user_id'  => $rev->coach_user_id,
+            'user_id'        => $rev->user_id,
+            'nama_peserta'   => $rev->user?->nama_lengkap ?? 'Peserta GERAK',
+            'foto_peserta'   => $this->resolveFotoUrl($rev->user?->foto_profil),
+            'rating'         => (int) $rev->rating,
+            'ulasan'         => $rev->ulasan,
+            'balasan_admin'  => $rev->balasan_admin,
+            'dibalas_pada'   => $rev->dibalas_pada?->toIso8601String(),
+            'created_at'     => $rev->created_at?->toIso8601String(),
+            'updated_at'     => $rev->updated_at?->toIso8601String(),
+            'tanggal_label'  => $rev->created_at?->translatedFormat('d M Y'),
+            'is_mine'        => (int) $rev->user_id === $currentUserId,
+        ];
     }
 
     /**
@@ -625,7 +684,6 @@ class MobileDataController extends Controller
         $tz = 'Asia/Jakarta';
         $todayStr = Carbon::now($tz)->toDateString();
 
-        // Bersihkan otomatis jadwal pribadi yang sudah selesai pada hari-hari sebelum hari ini
         JadwalOlahraga::where('id_akun', $request->user()->id_akun)
             ->where('status', 'selesai')
             ->whereDate('tanggal_tugas', '<', $todayStr)
@@ -638,7 +696,6 @@ class MobileDataController extends Controller
         $jadwal = JadwalOlahraga::with(['jenisOlahraga', 'coach', 'rekomendasiOlahraga'])
             ->where('id_akun', $request->user()->id_akun)
             ->where(function ($q) use ($todayStr) {
-                // Tampilkan jadwal yang belum selesai, ATAU yang selesai hari ini (otomatis hilang besok)
                 $q->where('status', '!=', 'selesai')
                   ->orWhereDate('tanggal_tugas', '>=', $todayStr);
             })
@@ -776,7 +833,6 @@ class MobileDataController extends Controller
             ], 404);
         }
 
-        // Hapus permanen juga di tabel rekomendasi_olahraga jika jadwal berasal dari rekomendasi pelatih
         if (!empty($jadwal->id_rekomendasi_olahraga)) {
             RekomendasiOlahraga::where('id', $jadwal->id_rekomendasi_olahraga)
                 ->where('user_id', $akun->id_akun)
@@ -862,13 +918,15 @@ class MobileDataController extends Controller
     }
 
     /**
-     * 7. DAFTAR PELATIH TERVERIFIKASI & STATUS PENDAMPINGAN PESERTA
+     * 7. DAFTAR PELATIH TERVERIFIKASI & PROFIL PUBLIK LENGKAP
      */
     public function coachesForUser(Request $request)
     {
         $akun = $request->user();
 
-        $myConnections = CoachUser::where('user_id', $akun->id_akun)
+        $activeOrPending = CoachUser::where('user_id', $akun->id_akun)
+            ->whereIn('status', ['pending', 'active'])
+            ->orderByDesc('id')
             ->get()
             ->keyBy('coach_id');
 
@@ -876,20 +934,9 @@ class MobileDataController extends Controller
             ->where('status_verifikasi', 'approved')
             ->whereHas('akun', fn ($q) => $q->where('status_akun', 'aktif'))
             ->get()
-            ->map(function ($coach) use ($myConnections) {
-                $rel = $myConnections->get($coach->id);
-                return [
-                    'id'              => $coach->id,
-                    'nama'            => $coach->nama,
-                    'usia'            => $coach->usia,
-                    'no_hp'           => $coach->no_hp,
-                    'spesialisasi'    => $coach->spesialisasi ?? 'Pelatih Kebugaran & Latihan',
-                    'bio'             => $coach->bio ?? 'Siap mendampingi program latihan dan target kebugaranmu secara terarah.',
-                    'foto_profil'     => $this->resolveFotoUrl($coach->akun?->foto_profil),
-                    'jumlah_peserta'  => $coach->activeClients()->count(),
-                    'jumlah_klien'    => $coach->activeClients()->count(),
-                    'status_hubungan' => $rel?->status,
-                ];
+            ->map(function ($coach) use ($activeOrPending) {
+                $rel = $activeOrPending->get($coach->id);
+                return $this->formatPublicCoach($coach, $rel?->status, $rel?->id);
             });
 
         return response()->json([
@@ -899,7 +946,104 @@ class MobileDataController extends Controller
     }
 
     /**
-     * 8. AJUKAN / HUBUNGKAN DIRI DENGAN PELATIH
+     * 7B. DETAIL PROFIL PUBLIK COACH + RINGKASAN & DAFTAR ULASAN
+     */
+    public function detailCoach(Request $request, $coachId)
+    {
+        $akun = $request->user();
+
+        $coach = Coach::with('akun')
+            ->where('id', $coachId)
+            ->where('status_verifikasi', 'approved')
+            ->firstOrFail();
+
+        $activeRel = CoachUser::where('coach_id', $coach->id)
+            ->where('user_id', $akun->id_akun)
+            ->whereIn('status', ['pending', 'active'])
+            ->latest('id')
+            ->first();
+
+        $completedPrograms = CoachUser::with('review')
+            ->where('coach_id', $coach->id)
+            ->where('user_id', $akun->id_akun)
+            ->where('status', 'completed')
+            ->orderByDesc('completed_at')
+            ->orderByDesc('id')
+            ->get()
+            ->map(fn ($p) => [
+                'relasi_id'    => $p->id,
+                'status'       => $p->status,
+                'completed_at' => $p->completed_at?->toIso8601String(),
+                'tanggal_label'=> $p->completed_at?->translatedFormat('d M Y'),
+                'sudah_diulas' => $p->review !== null,
+                'ulasan'       => $p->review ? $this->formatReviewItem($p->review, (int) $akun->id_akun) : null,
+            ]);
+
+        $reviews = CoachReview::with('user')
+            ->where('coach_id', $coach->id)
+            ->latest()
+            ->get()
+            ->map(fn ($rev) => $this->formatReviewItem($rev, (int) $akun->id_akun));
+
+        return response()->json([
+            'success' => true,
+            'data'    => [
+                'coach'              => $this->formatPublicCoach($coach, $activeRel?->status, $activeRel?->id),
+                'completed_programs' => $completedPrograms,
+                'reviews'            => $reviews,
+            ],
+        ]);
+    }
+
+    /**
+     * 7C. SEMUA ULASAN PELATIH + RINCIAN DISTRIBUSI BINTANG
+     */
+    public function ulasanCoach(Request $request, $coachId)
+    {
+        $akun = $request->user();
+
+        $coach = Coach::where('id', $coachId)
+            ->where('status_verifikasi', 'approved')
+            ->firstOrFail();
+
+        $allReviews = CoachReview::with('user')
+            ->where('coach_id', $coach->id)
+            ->latest()
+            ->get();
+
+        $total = $allReviews->count();
+        $avg = $total > 0 ? round((float) $allReviews->avg('rating'), 1) : 0.0;
+
+        $distribusi = [];
+        for ($b = 5; $b >= 1; $b--) {
+            $distribusi[(string) $b] = $allReviews->where('rating', $b)->count();
+        }
+
+        $unreviewedCompletedProgram = CoachUser::where('coach_id', $coach->id)
+            ->where('user_id', $akun->id_akun)
+            ->where('status', 'completed')
+            ->doesntHave('review')
+            ->orderByDesc('completed_at')
+            ->first();
+
+        return response()->json([
+            'success' => true,
+            'data'    => [
+                'coach_id'                      => $coach->id,
+                'coach_nama'                    => $coach->nama,
+                'rating_rata_rata'              => $avg,
+                'total_ulasan'                  => $total,
+                'distribusi'                    => $distribusi,
+                'unreviewed_completed_relasi_id'=> $unreviewedCompletedProgram?->id,
+                'reviews'                       => $allReviews
+                    ->map(fn ($r) => $this->formatReviewItem($r, (int) $akun->id_akun))
+                    ->values(),
+            ],
+        ]);
+    }
+
+    /**
+     * 8. AJUKAN / HUBUNGKAN DIRI DENGAN PELATIH (Mendukung pengajuan ulang setelah program selesai)
      */
     public function requestCoach(Request $request, $coachId)
     {
@@ -909,24 +1053,36 @@ class MobileDataController extends Controller
             ->where('status_verifikasi', 'approved')
             ->firstOrFail();
 
-        $existing = CoachUser::where('coach_id', $coach->id)
+        $ongoing = CoachUser::where('coach_id', $coach->id)
             ->where('user_id', $akun->id_akun)
+            ->whereIn('status', ['pending', 'active'])
+            ->latest('id')
             ->first();
 
-        if ($existing && $existing->status === 'active') {
+        if ($ongoing) {
+            if ($ongoing->status === 'active') {
+                return response()->json([
+                    'success' => true,
+                    'message' => "Kamu sedang menjalani program pendampingan aktif bersama Pelatih {$coach->nama}.",
+                ]);
+            }
+
+            $ongoing->update([
+                'catatan_pengajuan' => $request->input('catatan', $ongoing->catatan_pengajuan ?? 'Ingin bergabung sebagai peserta latihan dalam program pendampingan.'),
+            ]);
+
             return response()->json([
                 'success' => true,
-                'message' => "Kamu sudah terhubung dengan Pelatih {$coach->nama}.",
+                'message' => "Permintaan pendampinganmu kepada Pelatih {$coach->nama} sudah tercatat dan menunggu persetujuan.",
             ]);
         }
 
-        CoachUser::updateOrCreate(
-            ['coach_id' => $coach->id, 'user_id' => $akun->id_akun],
-            [
-                'status'            => 'pending',
-                'catatan_pengajuan' => $request->input('catatan', 'Ingin bergabung sebagai peserta latihan dalam program pendampingan.'),
-            ]
-        );
+        CoachUser::create([
+            'coach_id'          => $coach->id,
+            'user_id'           => $akun->id_akun,
+            'status'            => 'pending',
+            'catatan_pengajuan' => $request->input('catatan', 'Ingin bergabung sebagai peserta latihan dalam program pendampingan.'),
+        ]);
 
         CoachNotifikasi::create([
             'coach_id' => $coach->id,
@@ -942,17 +1098,195 @@ class MobileDataController extends Controller
     }
 
     /**
-     * 9. REKOMENDASI JADWAL OLAHRAGA & NUTRISI DARI PELATIH UNTUK PESERTA
+     * 8B. PESERTA MENYELESAIKAN PROGRAM PENDAMPINGAN ("Program Selesai")
+     */
+    public function selesaikanProgram(Request $request, $relasiId)
+    {
+        $akun = $request->user();
+
+        $relasi = CoachUser::with('coach')
+            ->where('id', $relasiId)
+            ->where('user_id', $akun->id_akun)
+            ->firstOrFail();
+
+        if ($relasi->status === 'completed') {
+            return response()->json([
+                'success' => true,
+                'message' => 'Program pendampingan ini sudah ditandai selesai.',
+                'data'    => $relasi,
+            ]);
+        }
+
+        if ($relasi->status !== 'active') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Hanya program pendampingan yang sedang aktif yang dapat diselesaikan.',
+            ], 422);
+        }
+
+        $relasi->update([
+            'status'       => 'completed',
+            'completed_at' => now(),
+        ]);
+
+        if ($relasi->coach) {
+            CoachNotifikasi::create([
+                'coach_id' => $relasi->coach->id,
+                'judul'    => 'Program Pendampingan Selesai',
+                'pesan'    => "{$akun->nama_lengkap} telah menandai program pendampingan selesai.",
+                'tipe'     => 'peserta',
+            ]);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Program pendampingan telah selesai! Sekarang kamu dapat memberikan rating dan ulasan untuk pelatihmu.',
+            'data'    => [
+                'relasi_id'    => $relasi->id,
+                'coach_id'     => $relasi->coach_id,
+                'status'       => $relasi->status,
+                'completed_at' => $relasi->completed_at?->toIso8601String(),
+            ],
+        ]);
+    }
+
+    /**
+     * 8C. TAMBAH RATING & ULASAN UNTUK PROGRAM YANG SUDAH SELESAI
+     */
+    public function storeUlasanProgram(Request $request, $relasiId)
+    {
+        $akun = $request->user();
+
+        $validated = $request->validate([
+            'rating' => ['required', 'integer', 'min:1', 'max:5'],
+            'ulasan' => ['nullable', 'string', 'max:1000'],
+        ], [
+            'rating.required' => 'Silakan pilih rating 1 sampai 5 bintang.',
+            'rating.min'      => 'Rating minimal 1 bintang.',
+            'rating.max'      => 'Rating maksimal 5 bintang.',
+        ]);
+
+        $relasi = CoachUser::with('coach')
+            ->where('id', $relasiId)
+            ->where('user_id', $akun->id_akun)
+            ->firstOrFail();
+
+        if ($relasi->status !== 'completed') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Ulasan hanya dapat dikirim setelah program pendampingan ditandai selesai.',
+            ], 422);
+        }
+
+        $sudahAda = CoachReview::where('coach_user_id', $relasi->id)->exists();
+        if ($sudahAda) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Kamu sudah memberikan ulasan untuk program pendampingan ini. Gunakan fitur edit jika ingin mengubahnya.',
+            ], 422);
+        }
+
+        $review = CoachReview::create([
+            'coach_user_id' => $relasi->id,
+            'coach_id'      => $relasi->coach_id,
+            'user_id'       => $akun->id_akun,
+            'rating'        => (int) $validated['rating'],
+            'ulasan'        => isset($validated['ulasan']) && trim($validated['ulasan']) !== ''
+                ? trim($validated['ulasan'])
+                : null,
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Terima kasih! Rating dan ulasanmu untuk Pelatih berhasil dikirim.',
+            'data'    => $this->formatReviewItem($review->load('user'), (int) $akun->id_akun),
+        ], 201);
+    }
+
+    /**
+     * 8D. EDIT RATING & ULASAN MILIK SENDIRI (Memperbarui record yang ada)
+     */
+    public function updateUlasan(Request $request, $ulasanId)
+    {
+        $akun = $request->user();
+
+        $validated = $request->validate([
+            'rating' => ['required', 'integer', 'min:1', 'max:5'],
+            'ulasan' => ['nullable', 'string', 'max:1000'],
+        ], [
+            'rating.required' => 'Silakan pilih rating 1 sampai 5 bintang.',
+            'rating.min'      => 'Rating minimal 1 bintang.',
+            'rating.max'      => 'Rating maksimal 5 bintang.',
+        ]);
+
+        $review = CoachReview::where('id', $ulasanId)
+            ->where('user_id', $akun->id_akun)
+            ->firstOrFail();
+
+        $review->update([
+            'rating' => (int) $validated['rating'],
+            'ulasan' => isset($validated['ulasan']) && trim($validated['ulasan']) !== ''
+                ? trim($validated['ulasan'])
+                : null,
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Ulasan berhasil diperbarui.',
+            'data'    => $this->formatReviewItem($review->fresh()->load('user'), (int) $akun->id_akun),
+        ]);
+    }
+
+    /**
+     * 8E. HAPUS ULASAN MILIK SENDIRI
+     */
+    public function destroyUlasan(Request $request, $ulasanId)
+    {
+        $akun = $request->user();
+
+        $review = CoachReview::where('id', $ulasanId)
+            ->where('user_id', $akun->id_akun)
+            ->firstOrFail();
+
+        $review->delete();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Ulasan berhasil dihapus.',
+        ]);
+    }
+
+    /**
+     * 9. REKOMENDASI JADWAL OLAHRAGA, NUTRISI, PROGRAM AKTIF & RIWAYAT PROGRAM SELESAI
      */
     public function rekomendasiDariCoach(Request $request)
     {
         $akun = $request->user();
 
-        $activeRel = CoachUser::with('coach.akun')
+        $ongoingRel = CoachUser::with('coach.akun')
             ->where('user_id', $akun->id_akun)
-            ->where('status', 'active')
-            ->latest()
+            ->whereIn('status', ['active', 'pending'])
+            ->orderByRaw("FIELD(status, 'active', 'pending')")
+            ->latest('id')
             ->first();
+
+        $riwayatProgram = CoachUser::with(['coach.akun', 'review'])
+            ->where('user_id', $akun->id_akun)
+            ->where('status', 'completed')
+            ->orderByDesc('completed_at')
+            ->orderByDesc('id')
+            ->get()
+            ->map(function ($rel) use ($akun) {
+                return [
+                    'relasi_id'     => $rel->id,
+                    'status'        => $rel->status,
+                    'completed_at'  => $rel->completed_at?->toIso8601String(),
+                    'tanggal_label' => $rel->completed_at?->translatedFormat('d M Y'),
+                    'coach'         => $rel->coach ? $this->formatPublicCoach($rel->coach, 'completed', $rel->id) : null,
+                    'sudah_diulas'  => $rel->review !== null,
+                    'ulasan'        => $rel->review ? $this->formatReviewItem($rel->review, (int) $akun->id_akun) : null,
+                ];
+            });
 
         $makanan = RekomendasiMakanan::with('coach')
             ->where('user_id', $akun->id_akun)
@@ -996,17 +1330,20 @@ class MobileDataController extends Controller
                 'direspons_pada'  => $o->direspons_pada?->toIso8601String(),
             ]);
 
+        $coachPayload = $ongoingRel?->coach
+            ? $this->formatPublicCoach($ongoingRel->coach, $ongoingRel->status, $ongoingRel->id)
+            : null;
+
         return response()->json([
             'success' => true,
             'data'    => [
-                'coach_aktif' => $activeRel?->coach ? [
-                    'id'           => $activeRel->coach->id,
-                    'nama'         => $activeRel->coach->nama,
-                    'no_hp'        => $activeRel->coach->no_hp,
-                    'spesialisasi' => $activeRel->coach->spesialisasi,
-                    'bio'          => $activeRel->coach->bio,
-                    'foto_profil'  => $this->resolveFotoUrl($activeRel->coach->akun?->foto_profil),
+                'program_aktif'        => $ongoingRel ? [
+                    'relasi_id' => $ongoingRel->id,
+                    'status'    => $ongoingRel->status,
+                    'coach'     => $coachPayload,
                 ] : null,
+                'coach_aktif'          => $coachPayload,
+                'riwayat_program'      => $riwayatProgram,
                 'rekomendasi_makanan'  => $makanan,
                 'rekomendasi_olahraga' => $olahraga,
             ],
@@ -1049,14 +1386,12 @@ class MobileDataController extends Controller
         }
         $rekom->save();
 
-        // Jika ditolak peserta, hapus dari jadwal harian aktif agar tidak membebani agenda peserta
         $jadwal = JadwalOlahraga::where('id_rekomendasi_olahraga', $rekom->id)->first();
         if ($jadwal && $aksi === 'tolak') {
             $jadwal->notifikasi()->delete();
             $jadwal->delete();
         }
 
-        // Kirim notifikasi ke Pelatih
         try {
             $tglStr = $rekom->tanggal instanceof Carbon
                 ? $rekom->tanggal->toDateString()
@@ -1072,7 +1407,6 @@ class MobileDataController extends Controller
                 'status_dibaca' => false,
             ]);
         } catch (\Throwable $e) {
-            // Abaikan jika tabel notifikasi coach belum siap
         }
 
         return response()->json([

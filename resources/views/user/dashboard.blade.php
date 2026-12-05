@@ -179,82 +179,402 @@
     });
 </script>
 
-<!-- SECTION RATING & ULASAN PELATIH PENDAMPING -->
+<!-- SECTION PENDAMPINGAN PELATIH, PROGRAM SELESAI & ULASAN -->
 <div class="bg-brand-card border border-brand-border rounded-2xl sm:rounded-3xl p-5 sm:p-6 mb-5 sm:mb-6">
     <div class="mb-4">
-        <h3 class="font-bold text-gray-800 text-sm sm:text-base">Penilaian &amp; Ulasan Pelatih Pendamping</h3>
-        <p class="text-xs text-gray-400 mt-0.5">Berikan rating maksimal 5 bintang dan ulasan untuk pelatih yang mendampingimu</p>
+        <h3 class="font-bold text-gray-800 text-sm sm:text-base">Program Pendampingan &amp; Ulasan Pelatih</h3>
+        <p class="text-xs text-gray-400 mt-0.5">Kelola status program pendampingan aktif, lihat profil lengkap pelatih, serta berikan atau perbarui ulasan setelah program selesai.</p>
     </div>
 
-    @forelse ($pelatihPendamping as $pelatih)
-        @php
-            $existingReview = $ulasanSaya->get($pelatih->id);
-            $currentRating = $existingReview ? (int) $existingReview->rating : 5;
-        @endphp
-        <div class="border border-brand-border rounded-2xl p-4 sm:p-5 mb-4 last:mb-0 bg-brand-bg/40">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
-                <div>
-                    <p class="text-sm font-extrabold text-gray-800">{{ $pelatih->nama }}</p>
-                    <p class="text-xs text-gray-500">{{ $pelatih->spesialisasi ?? 'Pelatih Kebugaran & Latihan' }}</p>
-                </div>
-                @if ($existingReview)
-                    <span class="self-start sm:self-auto px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold">
-                        Sudah Dinilai ({{ $existingReview->rating }} ★)
-                    </span>
-                @endif
-            </div>
+    {{-- 1. PROGRAM PENDAMPINGAN BERJALAN (AKTIF / MENUNGGU) --}}
+    @if ($programBerjalan->isNotEmpty())
+        <div class="mb-5">
+            <p class="text-xs font-extrabold uppercase tracking-wider text-brand mb-2.5">Pendampingan Saat Ini</p>
+            <div class="space-y-3">
+                @foreach ($programBerjalan as $rel)
+                    @php
+                        $pelatih = $rel->coach;
+                        $avgRating = $pelatih->reviews_count > 0 ? number_format((float) $pelatih->reviews_avg_rating, 1) : '0.0';
+                    @endphp
+                    <div class="border border-brand-border rounded-2xl p-4 sm:p-5 bg-white">
+                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div class="flex items-start gap-3.5 min-w-0">
+                                @if ($pelatih->foto_profil_url)
+                                    <img src="{{ $pelatih->foto_profil_url }}" alt="{{ $pelatih->nama }}"
+                                         class="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl object-cover border border-brand-border shrink-0">
+                                @else
+                                    <div class="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-brand/10 text-brand flex items-center justify-center font-extrabold text-base shrink-0">
+                                        {{ strtoupper(substr($pelatih->nama, 0, 1)) }}
+                                    </div>
+                                @endif
 
-            <form method="POST" action="{{ route('user.ulasan.store') }}" class="space-y-3">
-                @csrf
-                <input type="hidden" name="coach_id" value="{{ $pelatih->id }}">
+                                <div class="min-w-0">
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <p class="text-sm font-extrabold text-gray-800">{{ $pelatih->nama }}</p>
+                                        @if ($rel->status === 'active')
+                                            <span class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-bold">Aktif Mendampingi</span>
+                                        @else
+                                            <span class="px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 text-[11px] font-bold">Menunggu Persetujuan</span>
+                                        @endif
+                                        @if (!empty($pelatih->file_sertifikat))
+                                            <span class="px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-700 text-[11px] font-bold">✓ Tersertifikasi</span>
+                                        @endif
+                                    </div>
+                                    <p class="text-xs text-gray-500 mt-0.5">
+                                        {{ implode(' • ', $pelatih->spesialisasi_list ?: ['Pelatih Olahraga Kebugaran']) }}
+                                    </p>
+                                    <div class="flex flex-wrap items-center gap-3 mt-1.5 text-[11px] text-gray-500">
+                                        <span class="font-bold text-amber-600">★ {{ $avgRating }} ({{ $pelatih->reviews_count }} ulasan)</span>
+                                        @if ($pelatih->lama_pengalaman)
+                                            <span>• Pengalaman {{ $pelatih->lama_pengalaman }}</span>
+                                        @endif
+                                    </div>
+                                </div>
+                            </div>
 
-                <div>
-                    <label class="block text-xs font-bold text-gray-700 mb-1.5">Pilih Rating (1 - 5 Bintang)</label>
-                    <div class="grid grid-cols-5 sm:flex sm:flex-wrap gap-1.5 sm:gap-2">
-                        @for ($star = 1; $star <= 5; $star++)
-                            <label class="cursor-pointer">
-                                <input type="radio" name="rating" value="{{ $star }}" class="peer sr-only" {{ $currentRating === $star ? 'checked' : '' }}>
-                                <span class="w-full sm:w-auto inline-flex items-center justify-center gap-1 px-2 sm:px-3.5 py-2 rounded-xl border border-brand-border bg-white text-xs font-bold text-gray-600 peer-checked:bg-amber-400 peer-checked:text-white peer-checked:border-amber-400 transition">
-                                    {{ $star }} ★
-                                </span>
-                            </label>
-                        @endfor
+                            <div class="flex flex-wrap items-center gap-2 shrink-0">
+                                <button type="button"
+                                        onclick="bukaModalCoach('modal-coach-{{ $pelatih->id }}')"
+                                        class="px-3.5 py-2 rounded-xl border border-brand-border bg-brand-bg text-gray-700 text-xs font-bold hover:bg-gray-100 transition">
+                                    Profil &amp; Ulasan
+                                </button>
+
+                                @if ($rel->status === 'active')
+                                    <form method="POST"
+                                          action="{{ route('user.program.selesai', $rel->id) }}"
+                                          onsubmit="return confirm('Tandai program pendampingan bersama Pelatih {{ addslashes($pelatih->nama) }} sebagai selesai? Setelah selesai, kamu dapat memberikan rating dan ulasan.')">
+                                        @csrf
+                                        <button type="submit"
+                                                class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition">
+                                            ✓ Program Selesai
+                                        </button>
+                                    </form>
+                                @endif
+                            </div>
+                        </div>
                     </div>
-                </div>
+                @endforeach
+            </div>
+        </div>
+    @endif
 
-                <div>
-                    <label class="block text-xs font-bold text-gray-700 mb-1.5">Ulasan Pengalaman Latihan</label>
-                    <textarea name="ulasan" rows="2"
-                              placeholder="Ceritakan bagaimana pelatih membantumu dalam menyusun jadwal & program latihan..."
-                              class="w-full px-3.5 py-2.5 rounded-xl border border-brand-border bg-white text-xs focus:outline-none focus:border-brand">{{ old('ulasan', $existingReview?->ulasan) }}</textarea>
-                </div>
+    {{-- 2. RIWAYAT PROGRAM SELESAI & FORMULIR RATING/ULASAN --}}
+    @if ($programSelesai->isNotEmpty())
+        <div>
+            <p class="text-xs font-extrabold uppercase tracking-wider text-gray-600 mb-2.5">Riwayat Program Selesai &amp; Penilaian</p>
+            <div class="space-y-4">
+                @foreach ($programSelesai as $rel)
+                    @php
+                        $pelatih = $rel->coach;
+                        $existingReview = $rel->review;
+                        $currentRating = $existingReview ? (int) $existingReview->rating : 5;
+                        $avgRating = $pelatih->reviews_count > 0 ? number_format((float) $pelatih->reviews_avg_rating, 1) : '0.0';
+                    @endphp
+                    <div class="border border-brand-border rounded-2xl p-4 sm:p-5 bg-brand-bg/40">
+                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3.5">
+                            <div class="flex items-center gap-3">
+                                @if ($pelatih->foto_profil_url)
+                                    <img src="{{ $pelatih->foto_profil_url }}" alt="{{ $pelatih->nama }}"
+                                         class="w-11 h-11 rounded-2xl object-cover border border-brand-border shrink-0">
+                                @else
+                                    <div class="w-11 h-11 rounded-2xl bg-brand/10 text-brand flex items-center justify-center font-extrabold text-sm shrink-0">
+                                        {{ strtoupper(substr($pelatih->nama, 0, 1)) }}
+                                    </div>
+                                @endif
+                                <div>
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <p class="text-sm font-extrabold text-gray-800">{{ $pelatih->nama }}</p>
+                                        <span class="px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-700 text-[11px] font-bold">
+                                            Selesai {{ $rel->completed_at ? $rel->completed_at->translatedFormat('d M Y') : '' }}
+                                        </span>
+                                    </div>
+                                    <p class="text-xs text-gray-500">
+                                        {{ implode(' • ', $pelatih->spesialisasi_list ?: ['Pelatih Olahraga Kebugaran']) }}
+                                        • <span class="font-bold text-amber-600">★ {{ $avgRating }} ({{ $pelatih->reviews_count }})</span>
+                                    </p>
+                                </div>
+                            </div>
 
-                <div class="flex justify-end">
-                    <button type="submit" class="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-brand text-white text-xs font-bold hover:bg-brand-dark transition">
-                        {{ $existingReview ? 'Perbarui Ulasan' : 'Kirim Rating & Ulasan' }}
-                    </button>
-                </div>
-            </form>
+                            <div class="flex items-center gap-2 self-start sm:self-auto">
+                                <button type="button"
+                                        onclick="bukaModalCoach('modal-coach-{{ $pelatih->id }}')"
+                                        class="px-3 py-1.5 rounded-xl border border-brand-border bg-white text-gray-700 text-xs font-bold hover:bg-gray-50 transition">
+                                    Lihat Profil &amp; Ulasan
+                                </button>
+                                @if ($existingReview)
+                                    <span class="px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold">
+                                        Dinilai {{ $existingReview->rating }} ★
+                                    </span>
+                                @endif
+                            </div>
+                        </div>
 
-            @if ($existingReview && $existingReview->balasan_admin)
-                <div class="mt-4 p-3.5 sm:p-4 rounded-xl bg-white border border-brand/20">
-                    <div class="flex flex-wrap items-center justify-between gap-1 mb-1">
-                        <span class="text-xs font-extrabold text-brand">Balasan dari Admin GERAK</span>
-                        @if ($existingReview->dibalas_pada)
-                            <span class="text-[11px] text-gray-400">{{ $existingReview->dibalas_pada->translatedFormat('d M Y, H:i') }}</span>
+                        @if ($existingReview)
+                            {{-- Tampilan Ulasan Tersimpan + Tombol Edit & Hapus --}}
+                            <div id="review-display-{{ $existingReview->id }}" class="bg-white border border-brand-border rounded-xl p-3.5 sm:p-4">
+                                <div class="flex items-center justify-between gap-2 mb-1.5">
+                                    <div class="text-amber-500 text-xs font-extrabold">
+                                        @for ($s = 1; $s <= 5; $s++)
+                                            {{ $s <= $existingReview->rating ? '★' : '☆' }}
+                                        @endfor
+                                        <span class="text-gray-500 font-semibold ml-1">({{ $existingReview->rating }}/5)</span>
+                                    </div>
+                                    <span class="text-[11px] text-gray-400">
+                                        {{ $existingReview->updated_at?->translatedFormat('d M Y, H:i') }}
+                                    </span>
+                                </div>
+                                <p class="text-xs text-gray-700 leading-relaxed">
+                                    {{ $existingReview->ulasan ?: 'Tidak ada catatan teks ulasan.' }}
+                                </p>
+
+                                <div class="flex flex-wrap items-center justify-end gap-2 mt-3 pt-2.5 border-t border-brand-border/70">
+                                    <button type="button"
+                                            onclick="toggleEditUlasan({{ $existingReview->id }}, true)"
+                                            class="px-3.5 py-1.5 rounded-lg bg-brand/10 text-brand text-xs font-bold hover:bg-brand/20 transition">
+                                        Edit Ulasan
+                                    </button>
+                                    <form method="POST"
+                                          action="{{ route('user.ulasan.destroy', $existingReview->id) }}"
+                                          onsubmit="return confirm('Hapus ulasan ini? Rating rata-rata pelatih akan otomatis diperbarui.')">
+                                        @csrf
+                                        @method('DELETE')
+                                        <button type="submit"
+                                                class="px-3.5 py-1.5 rounded-lg bg-red-50 text-red-600 text-xs font-bold hover:bg-red-100 transition">
+                                            Hapus Ulasan
+                                        </button>
+                                    </form>
+                                </div>
+                            </div>
+
+                            {{-- Form Edit Ulasan (Tersembunyi secara default) --}}
+                            <form id="review-edit-{{ $existingReview->id }}"
+                                  method="POST"
+                                  action="{{ route('user.ulasan.update', $existingReview->id) }}"
+                                  class="hidden space-y-3 bg-white border border-brand/30 rounded-xl p-3.5 sm:p-4">
+                                @csrf
+                                @method('PUT')
+                                <div>
+                                    <label class="block text-xs font-bold text-gray-700 mb-1.5">Ubah Rating (1 - 5 Bintang)</label>
+                                    <div class="grid grid-cols-5 sm:flex sm:flex-wrap gap-1.5 sm:gap-2">
+                                        @for ($star = 1; $star <= 5; $star++)
+                                            <label class="cursor-pointer">
+                                                <input type="radio" name="rating" value="{{ $star }}" class="peer sr-only" {{ $currentRating === $star ? 'checked' : '' }}>
+                                                <span class="w-full sm:w-auto inline-flex items-center justify-center gap-1 px-2 sm:px-3.5 py-2 rounded-xl border border-brand-border bg-white text-xs font-bold text-gray-600 peer-checked:bg-amber-400 peer-checked:text-white peer-checked:border-amber-400 transition">
+                                                    {{ $star }} ★
+                                                </span>
+                                            </label>
+                                        @endfor
+                                    </div>
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-bold text-gray-700 mb-1.5">Ubah Ulasan</label>
+                                    <textarea name="ulasan" rows="2"
+                                              class="w-full px-3.5 py-2.5 rounded-xl border border-brand-border bg-white text-xs focus:outline-none focus:border-brand">{{ $existingReview->ulasan }}</textarea>
+                                </div>
+                                <div class="flex justify-end gap-2">
+                                    <button type="button"
+                                            onclick="toggleEditUlasan({{ $existingReview->id }}, false)"
+                                            class="px-4 py-2 rounded-xl border border-brand-border text-gray-600 text-xs font-bold hover:bg-gray-50 transition">
+                                        Batal
+                                    </button>
+                                    <button type="submit"
+                                            class="px-5 py-2 rounded-xl bg-brand text-white text-xs font-bold hover:bg-brand-dark transition">
+                                        Simpan Perubahan
+                                    </button>
+                                </div>
+                            </form>
+                        @else
+                            {{-- Form Kirim Ulasan Baru --}}
+                            <form method="POST" action="{{ route('user.ulasan.store') }}" class="space-y-3">
+                                @csrf
+                                <input type="hidden" name="coach_user_id" value="{{ $rel->id }}">
+
+                                <div>
+                                    <label class="block text-xs font-bold text-gray-700 mb-1.5">Pilih Rating (1 - 5 Bintang)</label>
+                                    <div class="grid grid-cols-5 sm:flex sm:flex-wrap gap-1.5 sm:gap-2">
+                                        @for ($star = 1; $star <= 5; $star++)
+                                            <label class="cursor-pointer">
+                                                <input type="radio" name="rating" value="{{ $star }}" class="peer sr-only" {{ $star === 5 ? 'checked' : '' }}>
+                                                <span class="w-full sm:w-auto inline-flex items-center justify-center gap-1 px-2 sm:px-3.5 py-2 rounded-xl border border-brand-border bg-white text-xs font-bold text-gray-600 peer-checked:bg-amber-400 peer-checked:text-white peer-checked:border-amber-400 transition">
+                                                    {{ $star }} ★
+                                                </span>
+                                            </label>
+                                        @endfor
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <label class="block text-xs font-bold text-gray-700 mb-1.5">Ulasan Pengalaman Latihan</label>
+                                    <textarea name="ulasan" rows="2"
+                                              placeholder="Ceritakan bagaimana pelatih membantumu selama program pendampingan..."
+                                              class="w-full px-3.5 py-2.5 rounded-xl border border-brand-border bg-white text-xs focus:outline-none focus:border-brand"></textarea>
+                                </div>
+
+                                <div class="flex justify-end">
+                                    <button type="submit" class="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-brand text-white text-xs font-bold hover:bg-brand-dark transition">
+                                        Kirim Rating &amp; Ulasan
+                                    </button>
+                                </div>
+                            </form>
+                        @endif
+
+                        @if ($existingReview && $existingReview->balasan_admin)
+                            <div class="mt-3 p-3.5 sm:p-4 rounded-xl bg-white border border-brand/20">
+                                <div class="flex flex-wrap items-center justify-between gap-1 mb-1">
+                                    <span class="text-xs font-extrabold text-brand">Balasan dari Admin GERAK</span>
+                                    @if ($existingReview->dibalas_pada)
+                                        <span class="text-[11px] text-gray-400">{{ $existingReview->dibalas_pada->translatedFormat('d M Y, H:i') }}</span>
+                                    @endif
+                                </div>
+                                <p class="text-xs text-gray-700 leading-relaxed">{{ $existingReview->balasan_admin }}</p>
+                            </div>
                         @endif
                     </div>
-                    <p class="text-xs text-gray-700 leading-relaxed">{{ $existingReview->balasan_admin }}</p>
-                </div>
-            @endif
+                @endforeach
+            </div>
         </div>
-    @empty
+    @endif
+
+    @if ($programBerjalan->isEmpty() && $programSelesai->isEmpty())
         <div class="text-center py-6 px-3 border border-dashed border-brand-border rounded-2xl">
-            <p class="text-sm font-semibold text-gray-600">Kamu belum terhubung dengan Pelatih pendamping</p>
-            <p class="text-xs text-gray-400 mt-1">Ajukan pendampingan pelatih melalui aplikasi mobile GERAK untuk mendapatkan rekomendasi jadwal olahraga dan memberikan ulasan.</p>
+            <p class="text-sm font-semibold text-gray-600">Kamu belum memiliki riwayat pendampingan Pelatih</p>
+            <p class="text-xs text-gray-400 mt-1">Ajukan pendampingan pelatih melalui aplikasi mobile GERAK untuk mendapatkan rekomendasi jadwal olahraga, menyelesaikan program, dan memberikan ulasan.</p>
         </div>
-    @endforelse
+    @endif
 </div>
+
+{{-- MODAL DETAIL PROFIL PUBLIK PELATIH & DAFTAR SEMUA ULASAN --}}
+@php
+    $uniqueCoaches = $programBerjalan->pluck('coach')
+        ->merge($programSelesai->pluck('coach'))
+        ->filter()
+        ->unique('id');
+@endphp
+
+@foreach ($uniqueCoaches as $modalCoach)
+    @php
+        $modalAvg = $modalCoach->reviews_count > 0 ? number_format((float) $modalCoach->reviews_avg_rating, 1) : '0.0';
+    @endphp
+    <div id="modal-coach-{{ $modalCoach->id }}"
+         class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 p-4 overflow-y-auto"
+         onclick="if (event.target === this) tutupModalCoach('modal-coach-{{ $modalCoach->id }}')">
+        <div class="bg-white rounded-3xl max-w-xl w-full max-h-[88vh] overflow-y-auto p-5 sm:p-6 shadow-xl border border-brand-border">
+            <div class="flex items-start justify-between gap-3 pb-4 border-b border-brand-border">
+                <div class="flex items-center gap-3.5">
+                    @if ($modalCoach->foto_profil_url)
+                        <img src="{{ $modalCoach->foto_profil_url }}" alt="{{ $modalCoach->nama }}"
+                             class="w-16 h-16 rounded-2xl object-cover border border-brand-border shrink-0">
+                    @else
+                        <div class="w-16 h-16 rounded-2xl bg-brand/10 text-brand flex items-center justify-center font-extrabold text-xl shrink-0">
+                            {{ strtoupper(substr($modalCoach->nama, 0, 1)) }}
+                        </div>
+                    @endif
+                    <div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <h4 class="text-base font-extrabold text-gray-800">{{ $modalCoach->nama }}</h4>
+                            @if (!empty($modalCoach->file_sertifikat))
+                                <span class="px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-700 text-[11px] font-bold">✓ Tersertifikasi</span>
+                            @endif
+                        </div>
+                        <p class="text-xs text-gray-500 mt-0.5">
+                            {{ $modalCoach->jenis_kelamin === 'L' ? 'Laki-laki' : ($modalCoach->jenis_kelamin === 'P' ? 'Perempuan' : 'Pelatih GERAK') }}
+                            @if ($modalCoach->usia)
+                                • {{ $modalCoach->usia }} tahun
+                            @endif
+                        </p>
+                        <p class="text-xs font-bold text-amber-600 mt-1">
+                            ★ {{ $modalAvg }} / 5.0 ({{ $modalCoach->reviews_count }} ulasan peserta)
+                        </p>
+                    </div>
+                </div>
+                <button type="button"
+                        onclick="tutupModalCoach('modal-coach-{{ $modalCoach->id }}')"
+                        class="p-2 rounded-xl text-gray-400 hover:bg-gray-100 hover:text-gray-700 text-sm font-bold">
+                    ✕
+                </button>
+            </div>
+
+            <div class="py-4 space-y-3 border-b border-brand-border text-xs">
+                <div>
+                    <p class="font-bold text-gray-500 mb-1">Spesialisasi Kepelatihan</p>
+                    <div class="flex flex-wrap gap-1.5">
+                        @foreach ($modalCoach->spesialisasi_list ?: ['Pelatih Olahraga Kebugaran'] as $sp)
+                            <span class="px-2.5 py-1 rounded-lg bg-brand/10 text-brand font-bold">{{ $sp }}</span>
+                        @endforeach
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div class="p-3 rounded-xl bg-brand-bg">
+                        <p class="text-gray-400 font-semibold">Pendidikan Terakhir</p>
+                        <p class="font-bold text-gray-800 mt-0.5">{{ $modalCoach->pendidikan_terakhir ?: '-' }}</p>
+                    </div>
+                    <div class="p-3 rounded-xl bg-brand-bg">
+                        <p class="text-gray-400 font-semibold">Lama Pengalaman</p>
+                        <p class="font-bold text-gray-800 mt-0.5">{{ $modalCoach->lama_pengalaman ?: '-' }}</p>
+                    </div>
+                </div>
+
+                <div>
+                    <p class="font-bold text-gray-500 mb-1">Pengalaman &amp; Metode Melatih</p>
+                    <p class="text-gray-700 leading-relaxed bg-brand-bg p-3 rounded-xl">
+                        {{ $modalCoach->deskripsi_pengalaman ?: ($modalCoach->bio ?: 'Pelatih terverifikasi GERAK.') }}
+                    </p>
+                </div>
+            </div>
+
+            <div class="pt-4">
+                <h5 class="text-xs font-extrabold uppercase tracking-wider text-gray-600 mb-3">
+                    Ulasan Peserta ({{ $modalCoach->reviews->count() }})
+                </h5>
+
+                @forelse ($modalCoach->reviews->sortByDesc('created_at') as $rev)
+                    <div class="p-3.5 rounded-2xl border border-brand-border bg-brand-bg/50 mb-2.5 last:mb-0">
+                        <div class="flex items-center justify-between gap-2 mb-1">
+                            <span class="text-xs font-bold text-gray-800">{{ $rev->user?->nama_lengkap ?? 'Peserta GERAK' }}</span>
+                            <span class="text-xs font-extrabold text-amber-500">
+                                {{ str_repeat('★', (int) $rev->rating) }}{{ str_repeat('☆', max(0, 5 - (int) $rev->rating)) }}
+                            </span>
+                        </div>
+                        <p class="text-xs text-gray-600 leading-relaxed">{{ $rev->ulasan ?: 'Memberikan penilaian bintang tanpa catatan tambahan.' }}</p>
+                        <p class="text-[10px] text-gray-400 mt-1">{{ $rev->created_at?->translatedFormat('d M Y') }}</p>
+                    </div>
+                @empty
+                    <p class="text-xs text-gray-400 text-center py-4">Belum ada ulasan untuk pelatih ini.</p>
+                @endforelse
+            </div>
+        </div>
+    </div>
+@endforeach
+
+<script>
+    function bukaModalCoach(id) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.classList.remove('hidden');
+        el.classList.add('flex');
+    }
+
+    function tutupModalCoach(id) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.classList.add('hidden');
+        el.classList.remove('flex');
+    }
+
+    function toggleEditUlasan(reviewId, isEditing) {
+        const displayEl = document.getElementById('review-display-' + reviewId);
+        const editEl = document.getElementById('review-edit-' + reviewId);
+        if (!displayEl || !editEl) return;
+        if (isEditing) {
+            displayEl.classList.add('hidden');
+            editEl.classList.remove('hidden');
+        } else {
+            editEl.classList.add('hidden');
+            displayEl.classList.remove('hidden');
+        }
+    }
+</script>
 
 <div class="bg-brand-card border border-brand-border rounded-2xl sm:rounded-3xl p-5 sm:p-6">
     <div class="flex items-center justify-between gap-2 mb-4">

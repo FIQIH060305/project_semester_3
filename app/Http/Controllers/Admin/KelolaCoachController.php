@@ -5,7 +5,9 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Coach;
 use App\Models\CoachNotifikasi;
+use App\Models\CoachReview;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 
 class KelolaCoachController extends Controller
 {
@@ -15,7 +17,8 @@ class KelolaCoachController extends Controller
         $search = trim((string) $request->query('q', ''));
 
         $query = Coach::with('akun')
-            ->withCount(['activeClients', 'rekomendasiOlahraga', 'rekomendasiMakanan'])
+            ->withCount(['activeClients', 'rekomendasiOlahraga', 'rekomendasiMakanan', 'reviews'])
+            ->withAvg('reviews', 'rating')
             ->orderByRaw("FIELD(status_verifikasi, 'pending', 'approved', 'rejected')")
             ->latest();
 
@@ -28,6 +31,7 @@ class KelolaCoachController extends Controller
                 $q->where('nama', 'like', "%{$search}%")
                   ->orWhere('no_hp', 'like', "%{$search}%")
                   ->orWhere('spesialisasi', 'like', "%{$search}%")
+                  ->orWhere('pendidikan_terakhir', 'like', "%{$search}%")
                   ->orWhereHas('akun', fn ($u) => $u->where('email', 'like', "%{$search}%"));
             });
         }
@@ -47,13 +51,52 @@ class KelolaCoachController extends Controller
     public function show($id)
     {
         $coach = Coach::with([
-            'akun',
-            'clients.user.targetAktif',
-            'rekomendasiOlahraga.user',
-            'rekomendasiMakanan.user',
-        ])->findOrFail($id);
+                'akun',
+                'clients.user.targetAktif',
+                'rekomendasiOlahraga.user',
+                'rekomendasiMakanan.user',
+                'reviews.user',
+            ])
+            ->withCount(['activeClients', 'reviews'])
+            ->withAvg('reviews', 'rating')
+            ->findOrFail($id);
 
         return view('admin.coaches.show', compact('coach'));
+    }
+
+    /**
+     * Pratinjau atau unduh dokumen verifikasi privat Coach (KTP, Ijazah, Sertifikat)
+     */
+    public function dokumen($id, $jenis)
+    {
+        $coach = Coach::findOrFail($id);
+
+        $mapKolom = [
+            'ktp'        => 'file_ktp',
+            'ijazah'     => 'file_ijazah',
+            'sertifikat' => 'file_sertifikat',
+        ];
+
+        if (!isset($mapKolom[$jenis])) {
+            abort(404, 'Jenis dokumen tidak valid.');
+        }
+
+        $kolom = $mapKolom[$jenis];
+        $path = $coach->{$kolom};
+
+        if (empty($path)) {
+            abort(404, 'Dokumen tidak ditemukan atau belum diunggah.');
+        }
+
+        if (Storage::disk('local')->exists($path)) {
+            return response()->file(Storage::disk('local')->path($path));
+        }
+
+        if (Storage::disk('public')->exists($path)) {
+            return response()->file(Storage::disk('public')->path($path));
+        }
+
+        abort(404, 'File dokumen tidak tersedia di penyimpanan server.');
     }
 
     public function approve($id)
@@ -141,5 +184,39 @@ class KelolaCoachController extends Controller
         $label = $akun->status_akun === 'aktif' ? 'diaktifkan' : 'dinonaktifkan';
         return redirect()->back()
             ->with('success', "Akun Coach {$coach->nama} berhasil {$label}.");
+    }
+
+    /**
+     * Admin membalas ulasan peserta untuk Coach
+     */
+    public function replyReview(Request $request, $reviewId)
+    {
+        $validated = $request->validate([
+            'balasan_admin' => ['required', 'string', 'min:3', 'max:1000'],
+        ], [
+            'balasan_admin.required' => 'Teks balasan wajib diisi.',
+            'balasan_admin.min'      => 'Balasan minimal 3 karakter.',
+        ]);
+
+        $review = CoachReview::findOrFail($reviewId);
+        $review->update([
+            'balasan_admin' => trim($validated['balasan_admin']),
+            'dibalas_pada'  => now(),
+        ]);
+
+        return redirect()->back()
+            ->with('success', 'Balasan Admin pada ulasan peserta berhasil disimpan.');
+    }
+
+    /**
+     * Admin menghapus ulasan peserta yang tidak pantas
+     */
+    public function destroyReview($reviewId)
+    {
+        $review = CoachReview::findOrFail($reviewId);
+        $review->delete();
+
+        return redirect()->back()
+            ->with('success', 'Ulasan peserta berhasil dihapus.');
     }
 }

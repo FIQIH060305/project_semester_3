@@ -13,6 +13,11 @@ class CoachUser extends Model
         'user_id',
         'status',
         'catatan_pengajuan',
+        'completed_at',
+    ];
+
+    protected $casts = [
+        'completed_at' => 'datetime',
     ];
 
     public function coach()
@@ -23,5 +28,10 @@ class CoachUser extends Model
     public function user()
     {
         return $this->belongsTo(Akun::class, 'user_id', 'id_akun');
+    }
+
+    public function review()
+    {
+        return $this->hasOne(CoachReview::class, 'coach_user_id', 'id');
     }
 }

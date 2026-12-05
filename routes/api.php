@@ -22,8 +22,10 @@ Route::middleware('auth:sanctum')->group(function () {
         ]);
     });
 
-    // Cek status verifikasi Pelatih (dapat diakses Pelatih berstatus pending/rejected)
+    // Cek status verifikasi, pengajuan ulang & dokumen milik Coach (dapat diakses saat pending/rejected)
     Route::get('/mobile/coach/verification-status', [MobileAuthController::class, 'verificationStatus']);
+    Route::post('/mobile/coach/resubmit', [MobileAuthController::class, 'resubmitCoach']);
+    Route::get('/mobile/coach/dokumen/{jenis}', [MobileAuthController::class, 'downloadOwnDocument']);
 
     // ── ENDPOINT PESERTA (USER) ────────────────────────────────────
     Route::get('/mobile/dashboard', [MobileDataController::class, 'dashboard']);
@@ -43,9 +45,16 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/mobile/notifikasi', [MobileDataController::class, 'notifikasi']);
     Route::post('/mobile/notifikasi/baca', [MobileDataController::class, 'tandaiNotifikasiDibaca']);
 
-    // Pendampingan Pelatih & Rekomendasi di sisi Peserta
+    // Pendampingan Pelatih, Profil Publik, Program Selesai & Ulasan di sisi Peserta
     Route::get('/mobile/coaches', [MobileDataController::class, 'coachesForUser']);
+    Route::get('/mobile/coaches/{coachId}', [MobileDataController::class, 'detailCoach']);
+    Route::get('/mobile/coaches/{coachId}/ulasan', [MobileDataController::class, 'ulasanCoach']);
     Route::post('/mobile/coaches/{coachId}/request', [MobileDataController::class, 'requestCoach']);
+    Route::post('/mobile/program/{relasiId}/selesai', [MobileDataController::class, 'selesaikanProgram']);
+    Route::post('/mobile/program/{relasiId}/ulasan', [MobileDataController::class, 'storeUlasanProgram']);
+    Route::put('/mobile/ulasan/{ulasanId}', [MobileDataController::class, 'updateUlasan']);
+    Route::delete('/mobile/ulasan/{ulasanId}', [MobileDataController::class, 'destroyUlasan']);
+
     Route::get('/mobile/rekomendasi-coach', [MobileDataController::class, 'rekomendasiDariCoach']);
     Route::post('/mobile/rekomendasi-olahraga/{id}/respons', [MobileDataController::class, 'responsRekomendasiOlahraga']);
 

@@ -16,6 +16,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 
 class MobileCoachController extends Controller
 {
@@ -112,26 +113,26 @@ class MobileCoachController extends Controller
         }
 
         return [
-            'relasi_id'         => $rel?->id,
-            'status_hubungan'   => $rel?->status ?? 'active',
-            'status_latihan'    => $totalSesi > 0 ? 'Aktif Berlatih' : 'Belum Mulai',
-            'aktivitas_terakhir'=> $sesiTerakhir
+            'relasi_id'          => $rel?->id,
+            'status_hubungan'    => $rel?->status ?? 'active',
+            'status_latihan'     => $totalSesi > 0 ? 'Aktif Berlatih' : 'Belum Mulai',
+            'aktivitas_terakhir' => $sesiTerakhir
                 ? (($sesiTerakhir->jenisOlahraga->nama_jenis ?? 'Latihan') . ' • ' . $sesiTerakhir->jarak_km . ' km')
                 : 'Belum ada catatan latihan',
-            'catatan_pengajuan' => $rel?->catatan_pengajuan ?? $rel?->catatan ?? null,
-            'tanggal_terhubung' => $rel?->updated_at?->toDateString(),
-            'id_akun'           => $user->id_akun,
-            'nama_lengkap'      => $user->nama_lengkap,
-            'email'             => $user->email,
-            'jenis_kelamin'     => $user->jenis_kelamin,
-            'usia'              => $user->usia,
-            'tinggi_badan'      => (float) ($user->tinggi_badan ?? 0),
-            'berat_awal'        => (float) ($target?->berat_awal ?? $user->berat_badan_awal ?? 0),
-            'berat_sekarang'    => $beratSekarang,
-            'berat_target'      => (float) ($target?->berat_target ?? 0),
-            'progres_persen'    => $progresPersen,
-            'total_sesi'        => $totalSesi,
-            'foto_profil'       => $this->resolveFotoUrl($user->foto_profil),
+            'catatan_pengajuan'  => $rel?->catatan_pengajuan ?? $rel?->catatan ?? null,
+            'tanggal_terhubung'  => $rel?->updated_at?->toDateString(),
+            'id_akun'            => $user->id_akun,
+            'nama_lengkap'       => $user->nama_lengkap,
+            'email'              => $user->email,
+            'jenis_kelamin'      => $user->jenis_kelamin,
+            'usia'               => $user->usia,
+            'tinggi_badan'       => (float) ($user->tinggi_badan ?? 0),
+            'berat_awal'         => (float) ($target?->berat_awal ?? $user->berat_badan_awal ?? 0),
+            'berat_sekarang'     => $beratSekarang,
+            'berat_target'       => (float) ($target?->berat_target ?? 0),
+            'progres_persen'     => $progresPersen,
+            'total_sesi'         => $totalSesi,
+            'foto_profil'        => $this->resolveFotoUrl($user->foto_profil),
         ];
     }
 
@@ -150,6 +151,10 @@ class MobileCoachController extends Controller
 
         $pendingCount = CoachUser::where('coach_id', $coach->id)
             ->where('status', 'pending')
+            ->count();
+
+        $completedCount = CoachUser::where('coach_id', $coach->id)
+            ->where('status', 'completed')
             ->count();
 
         $totalRekomOlahraga = RekomendasiOlahraga::where('coach_id', $coach->id)->count();
@@ -179,7 +184,6 @@ class MobileCoachController extends Controller
             ->filter()
             ->values();
 
-        // Aktivitas terbaru hanya dari peserta yang terhubung aktif dengan pelatih ini
         $aktivitasTerbaru = collect();
         if (!empty($activeUserIds) && Schema::hasTable('riwayat_olahraga')) {
             try {
@@ -205,26 +209,38 @@ class MobileCoachController extends Controller
             }
         }
 
+        $totalUlasan = $coach->reviews()->count();
+        $ratingRataRata = $totalUlasan > 0 ? round((float) $coach->reviews()->avg('rating'), 1) : 0.0;
+
         return response()->json([
             'success' => true,
             'data' => [
                 'coach' => [
-                    'id'                => $coach->id,
-                    'id_akun'           => $akun->id_akun,
-                    'nama'              => $coach->nama,
-                    'email'             => $akun->email,
-                    'tempat_lahir'      => $coach->tempat_lahir,
-                    'tanggal_lahir'     => $coach->tanggal_lahir?->toDateString(),
-                    'usia'              => $coach->usia,
-                    'no_hp'             => $coach->no_hp,
-                    'spesialisasi'      => $coach->spesialisasi,
-                    'bio'               => $coach->bio,
-                    'status_verifikasi' => $coach->status_verifikasi,
-                    'foto_profil'       => $this->resolveFotoUrl($akun->foto_profil),
+                    'id'                   => $coach->id,
+                    'id_akun'              => $akun->id_akun,
+                    'nama'                 => $coach->nama,
+                    'jenis_kelamin'        => $coach->jenis_kelamin,
+                    'email'                => $akun->email,
+                    'tempat_lahir'         => $coach->tempat_lahir,
+                    'tanggal_lahir'        => $coach->tanggal_lahir?->toDateString(),
+                    'usia'                 => $coach->usia,
+                    'no_hp'                => $coach->no_hp,
+                    'alamat'               => $coach->alamat,
+                    'spesialisasi'         => $coach->spesialisasi,
+                    'spesialisasi_list'    => $coach->spesialisasi_list,
+                    'pendidikan_terakhir'  => $coach->pendidikan_terakhir,
+                    'lama_pengalaman'      => $coach->lama_pengalaman,
+                    'deskripsi_pengalaman' => $coach->deskripsi_pengalaman ?? $coach->bio,
+                    'bio'                  => $coach->deskripsi_pengalaman ?? $coach->bio,
+                    'status_verifikasi'    => $coach->status_verifikasi,
+                    'foto_profil'          => $coach->foto_profil_url,
+                    'rating_rata_rata'     => $ratingRataRata,
+                    'total_ulasan'         => $totalUlasan,
                 ],
                 'statistik' => [
                     'jumlah_peserta_aktif'    => $pesertaList->count(),
-                    'jumlah_klien_aktif'      => $pesertaList->count(), // Kompatibilitas mundur
+                    'jumlah_klien_aktif'      => $pesertaList->count(),
+                    'program_selesai'         => $completedCount,
                     'permintaan_pending'      => $pendingCount,
                     'total_rekom_olahraga'    => $totalRekomOlahraga,
                     'menunggu_respons'        => $menungguResponsCount,
@@ -232,7 +248,7 @@ class MobileCoachController extends Controller
                 ],
                 'aktivitas_terbaru' => $aktivitasTerbaru,
                 'peserta_terhubung' => $pesertaList,
-                'klien_terhubung'   => $pesertaList, // Kompatibilitas mundur
+                'klien_terhubung'   => $pesertaList,
             ],
         ]);
     }
@@ -310,10 +326,10 @@ class MobileCoachController extends Controller
     {
         $coach = $this->getCoach($request);
 
-        // Pastikan pelatih HANYA bisa mengakses peserta yang memiliki hubungan dengannya
         $relasi = CoachUser::where('coach_id', $coach->id)
             ->where('user_id', $userId)
-            ->whereIn('status', ['active', 'pending'])
+            ->whereIn('status', ['active', 'pending', 'completed'])
+            ->latest('id')
             ->firstOrFail();
 
         $user = Akun::where('id_akun', $relasi->user_id)->firstOrFail();
@@ -507,9 +523,7 @@ class MobileCoachController extends Controller
             'target'        => ['nullable', 'string', 'max:200'],
             'catatan'       => ['nullable', 'string', 'max:1000'],
         ]);
-        
 
-        // Jika sebelumnya ditolak peserta dan diedit pelatih, reset status respons ke menunggu
         if (Schema::hasColumn('rekomendasi_olahraga', 'status_respons') && $rekom->status_respons === 'ditolak') {
             $validated['status_respons'] = 'menunggu';
             $validated['catatan_peserta'] = null;
@@ -555,7 +569,7 @@ class MobileCoachController extends Controller
     }
 
     /**
-     * 4. REKOMENDASI MAKANAN DIET (INDEX, STORE, UPDATE, DESTROY - Tetap dipertahankan)
+     * 4. REKOMENDASI MAKANAN DIET (INDEX, STORE, UPDATE, DESTROY)
      */
     public function indexRekomendasiMakanan(Request $request)
     {
@@ -709,33 +723,66 @@ class MobileCoachController extends Controller
         $akun = $request->user();
         $coach = $this->getCoach($request);
 
+        $rawSpes = $request->input('spesialisasi');
+        if (is_string($rawSpes) && str_starts_with(trim($rawSpes), '[')) {
+            $decoded = json_decode($rawSpes, true);
+            if (is_array($decoded)) {
+                $request->merge(['spesialisasi_array' => $decoded]);
+            }
+        } elseif (is_array($rawSpes)) {
+            $request->merge(['spesialisasi_array' => $rawSpes]);
+        }
+
         $validated = $request->validate([
-            'nama'         => ['required', 'string', 'max:100'],
-            'tempat_lahir' => ['required', 'string', 'max:100'],
-            'tanggal_lahir'=> ['required', 'date', 'before:-17 years'],
-            'no_hp'        => ['required', 'string', 'regex:/^(08|\+628|628)[0-9]{8,12}$/'],
-            'spesialisasi' => ['nullable', 'string', 'max:120'],
-            'bio'          => ['nullable', 'string', 'max:500'],
-            'foto_profil'  => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:4096'],
+            'nama'                 => ['required', 'string', 'max:100'],
+            'jenis_kelamin'        => ['nullable', 'in:L,P'],
+            'tempat_lahir'         => ['required', 'string', 'max:100'],
+            'tanggal_lahir'        => ['required', 'date', 'before:-17 years'],
+            'no_hp'                => ['required', 'string', 'regex:/^(08|\+628|628)[0-9]{8,12}$/'],
+            'alamat'               => ['nullable', 'string', 'max:500'],
+            'spesialisasi'         => ['nullable'],
+            'spesialisasi_array'   => ['nullable', 'array'],
+            'spesialisasi_array.*' => ['string', Rule::in(Coach::OPSI_SPESIALISASI)],
+            'pendidikan_terakhir'  => ['nullable', 'string', 'max:120'],
+            'lama_pengalaman'      => ['nullable', 'string', 'max:60'],
+            'deskripsi_pengalaman' => ['nullable', 'string', 'max:1000'],
+            'bio'                  => ['nullable', 'string', 'max:1000'],
+            'foto_profil'          => ['nullable', 'image', 'mimes:jpg,jpeg,png', 'max:2048'],
         ]);
 
         if ($request->hasFile('foto_profil')) {
-            if (!empty($akun->foto_profil) && Storage::disk('public')->exists($akun->foto_profil)) {
-                Storage::disk('public')->delete($akun->foto_profil);
+            if (!empty($coach->foto_profil) && Storage::disk('public')->exists($coach->foto_profil)) {
+                Storage::disk('public')->delete($coach->foto_profil);
             }
-            $akun->foto_profil = $request->file('foto_profil')->store('foto_profil', 'public');
+            $storedPath = $request->file('foto_profil')->store('coach_profiles', 'public');
+            $coach->foto_profil = $storedPath;
+            $akun->foto_profil = $storedPath;
         }
 
         $akun->nama_lengkap = $validated['nama'];
+        if (!empty($validated['jenis_kelamin'])) {
+            $akun->jenis_kelamin = $validated['jenis_kelamin'];
+        }
         $akun->save();
 
+        $spesialisasiStr = !empty($validated['spesialisasi_array'])
+            ? implode(', ', $validated['spesialisasi_array'])
+            : (is_string($validated['spesialisasi'] ?? null) ? $validated['spesialisasi'] : $coach->spesialisasi);
+
+        $deskripsi = $validated['deskripsi_pengalaman'] ?? $validated['bio'] ?? $coach->deskripsi_pengalaman;
+
         $coach->update([
-            'nama'          => $validated['nama'],
-            'tempat_lahir'  => $validated['tempat_lahir'],
-            'tanggal_lahir' => $validated['tanggal_lahir'],
-            'no_hp'         => $validated['no_hp'],
-            'spesialisasi'  => $validated['spesialisasi'] ?? $coach->spesialisasi,
-            'bio'           => $validated['bio'] ?? $coach->bio,
+            'nama'                 => $validated['nama'],
+            'jenis_kelamin'        => $validated['jenis_kelamin'] ?? $coach->jenis_kelamin,
+            'tempat_lahir'         => $validated['tempat_lahir'],
+            'tanggal_lahir'        => $validated['tanggal_lahir'],
+            'no_hp'                => $validated['no_hp'],
+            'alamat'               => $validated['alamat'] ?? $coach->alamat,
+            'spesialisasi'         => $spesialisasiStr,
+            'pendidikan_terakhir'  => $validated['pendidikan_terakhir'] ?? $coach->pendidikan_terakhir,
+            'lama_pengalaman'      => $validated['lama_pengalaman'] ?? $coach->lama_pengalaman,
+            'deskripsi_pengalaman' => $deskripsi,
+            'bio'                  => $deskripsi,
         ]);
 
         return response()->json([

@@ -9,6 +9,7 @@ class CoachReview extends Model
     protected $table = 'coach_reviews';
 
     protected $fillable = [
+        'coach_user_id',
         'coach_id',
         'user_id',
         'rating',
@@ -18,9 +19,14 @@ class CoachReview extends Model
     ];
 
     protected $casts = [
-        'rating' => 'integer',
+        'rating'       => 'integer',
         'dibalas_pada' => 'datetime',
     ];
+
+    public function program()
+    {
+        return $this->belongsTo(CoachUser::class, 'coach_user_id', 'id');
+    }
 
     public function coach()
     {

@@ -47,7 +47,7 @@
                     Terdapat {{ $counts['pending'] }} pendaftaran Coach menunggu verifikasi
                 </p>
                 <p class="text-[11px] sm:text-xs text-amber-700 mt-0.5">
-                    Tinjau biodata pendaftar sebelum menyetujui atau menolak akses dashboard Coach.
+                    Tinjau biodata dan dokumen kualifikasi pendaftar sebelum menyetujui atau menolak akses dashboard Coach.
                 </p>
             </div>
         </div>
@@ -63,7 +63,6 @@
 
     <!-- Header Filter Status & Pencarian -->
     <div class="p-4 sm:p-6 border-b border-brand-border flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
-        <!-- Tab Filter Status (Bisa digeser horizontal di HP) -->
         <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 lg:pb-0">
             @php
                 $tabs = [
@@ -81,14 +80,13 @@
             @endforeach
         </div>
 
-        <!-- Form Pencarian -->
         <form method="GET" action="{{ route('admin.coaches.index') }}" class="flex items-center gap-2 w-full lg:w-auto">
             <input type="hidden" name="status" value="{{ $status }}">
             <div class="relative flex-1 lg:w-72">
                 <svg class="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z"/>
                 </svg>
-                <input type="text" name="q" value="{{ $search }}" placeholder="Cari nama, email, atau No. HP..."
+                <input type="text" name="q" value="{{ $search }}" placeholder="Cari nama, email, spesialisasi, atau No. HP..."
                        class="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-brand-bg border border-brand-border text-xs font-semibold text-gray-800 placeholder-gray-400 focus:outline-none focus:border-brand focus:bg-white transition">
             </div>
             <button type="submit" class="px-4 py-2.5 rounded-xl bg-brand hover:bg-brand-dark text-white text-xs font-bold shadow-sm shadow-brand/20 transition active:scale-95 shrink-0">
@@ -111,23 +109,29 @@
                 $isAktif = ($coach->akun->status_akun ?? 'aktif') === 'aktif';
                 $words = explode(' ', trim($coach->nama));
                 $initials = strtoupper(substr($words[0] ?? 'C', 0, 1) . (isset($words[1]) ? substr($words[1], 0, 1) : ''));
+                $avgRating = $coach->reviews_count > 0 ? number_format((float) $coach->reviews_avg_rating, 1) : '0.0';
             @endphp
 
             <div class="bg-white border border-brand-border rounded-2xl p-4 shadow-sm space-y-3.5">
-                <!-- Baris Atas: Avatar + Nama + Badge -->
                 <div class="flex items-start justify-between gap-2.5">
                     <div class="flex items-start gap-3 min-w-0">
-                        <div class="w-10 h-10 rounded-xl bg-brand/10 text-brand font-extrabold text-xs flex items-center justify-center shrink-0">
-                            {{ $initials }}
-                        </div>
+                        @if ($coach->foto_profil_url)
+                            <img src="{{ $coach->foto_profil_url }}" alt="{{ $coach->nama }}"
+                                 class="w-10 h-10 rounded-xl object-cover border border-brand-border shrink-0">
+                        @else
+                            <div class="w-10 h-10 rounded-xl bg-brand/10 text-brand font-extrabold text-xs flex items-center justify-center shrink-0">
+                                {{ $initials }}
+                            </div>
+                        @endif
                         <div class="min-w-0">
                             <p class="font-extrabold text-sm text-gray-800 truncate">{{ $coach->nama }}</p>
                             <p class="text-[11px] text-gray-500 truncate">{{ $coach->akun->email ?? '-' }}</p>
-                            @if ($coach->spesialisasi)
-                                <span class="inline-block mt-1.5 text-[10px] px-2.5 py-0.5 rounded-md bg-blue-50 text-brand font-bold">
-                                    {{ $coach->spesialisasi }}
-                                </span>
-                            @endif
+                            <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
+                                <span class="text-[10px] font-extrabold text-amber-600">★ {{ $avgRating }} ({{ $coach->reviews_count }})</span>
+                                @if (!empty($coach->file_sertifikat))
+                                    <span class="text-[10px] px-2 py-0.5 rounded-md bg-sky-50 text-sky-700 font-bold">✓ Tersertifikasi</span>
+                                @endif
+                            </div>
                         </div>
                     </div>
 
@@ -152,11 +156,10 @@
                     </div>
                 </div>
 
-                <!-- Box Info Detail -->
                 <div class="text-xs text-gray-600 bg-brand-bg rounded-xl p-3 space-y-1.5 border border-brand-border/60">
                     <div class="flex justify-between gap-2">
-                        <span class="text-gray-400">TTL:</span>
-                        <span class="font-semibold text-gray-700 text-right">{{ $coach->tempat_lahir }}, {{ $coach->tanggal_lahir?->translatedFormat('d M Y') }}</span>
+                        <span class="text-gray-400">Pendidikan:</span>
+                        <span class="font-semibold text-gray-700 text-right">{{ $coach->pendidikan_terakhir ?: '-' }}</span>
                     </div>
                     <div class="flex justify-between gap-2">
                         <span class="text-gray-400">No. HP:</span>
@@ -173,7 +176,6 @@
                     @endif
                 </div>
 
-                <!-- Baris Tombol Aksi (Sejajar & Rapi) -->
                 <div class="grid {{ $coach->status_verifikasi === 'pending' ? 'grid-cols-3' : 'grid-cols-2' }} gap-2 pt-0.5">
                     <a href="{{ route('admin.coaches.show', $coach->id) }}"
                        class="inline-flex items-center justify-center gap-1.5 text-xs font-bold px-3 py-2.5 rounded-xl bg-brand/10 hover:bg-brand text-brand hover:text-white transition active:scale-95">
@@ -239,10 +241,10 @@
             <thead>
                 <tr class="border-b border-brand-border text-left text-[11px] font-extrabold uppercase tracking-wider text-gray-400 bg-brand-bg/60">
                     <th class="py-3.5 px-5">Coach</th>
-                    <th class="py-3.5 px-4">TTL &amp; No. HP</th>
+                    <th class="py-3.5 px-4">Kualifikasi &amp; No. HP</th>
                     <th class="py-3.5 px-4">Verifikasi</th>
                     <th class="py-3.5 px-4">Status Akun</th>
-                    <th class="py-3.5 px-4">Dampingan</th>
+                    <th class="py-3.5 px-4">Rating &amp; Klien</th>
                     <th class="py-3.5 px-5 text-right">Aksi</th>
                 </tr>
             </thead>
@@ -252,16 +254,27 @@
                         $isAktif = ($coach->akun->status_akun ?? 'aktif') === 'aktif';
                         $words = explode(' ', trim($coach->nama));
                         $initials = strtoupper(substr($words[0] ?? 'C', 0, 1) . (isset($words[1]) ? substr($words[1], 0, 1) : ''));
+                        $avgRating = $coach->reviews_count > 0 ? number_format((float) $coach->reviews_avg_rating, 1) : '0.0';
                     @endphp
                     <tr class="hover:bg-brand-bg/40 transition-colors">
-                        <!-- Kolom Coach dengan Avatar Inisial -->
+                        <!-- Kolom Coach -->
                         <td class="py-4 px-5">
                             <div class="flex items-center gap-3.5">
-                                <div class="w-10 h-10 rounded-xl bg-brand/10 text-brand font-extrabold text-xs flex items-center justify-center shrink-0">
-                                    {{ $initials }}
-                                </div>
+                                @if ($coach->foto_profil_url)
+                                    <img src="{{ $coach->foto_profil_url }}" alt="{{ $coach->nama }}"
+                                         class="w-10 h-10 rounded-xl object-cover border border-brand-border shrink-0">
+                                @else
+                                    <div class="w-10 h-10 rounded-xl bg-brand/10 text-brand font-extrabold text-xs flex items-center justify-center shrink-0">
+                                        {{ $initials }}
+                                    </div>
+                                @endif
                                 <div class="min-w-0">
-                                    <p class="font-extrabold text-gray-800 text-sm leading-snug">{{ $coach->nama }}</p>
+                                    <div class="flex items-center gap-1.5">
+                                        <p class="font-extrabold text-gray-800 text-sm leading-snug">{{ $coach->nama }}</p>
+                                        @if (!empty($coach->file_sertifikat))
+                                            <span class="text-[10px] px-2 py-0.5 rounded-md bg-sky-50 text-sky-700 font-bold">✓ Sertifikat</span>
+                                        @endif
+                                    </div>
                                     <p class="text-xs text-gray-500 mt-0.5">{{ $coach->akun->email ?? '-' }}</p>
                                     @if ($coach->spesialisasi)
                                         <span class="inline-block mt-1.5 text-[11px] px-2.5 py-0.5 rounded-md bg-blue-50 text-brand font-bold">
@@ -272,10 +285,11 @@
                             </div>
                         </td>
 
-                        <!-- Kolom TTL & No HP -->
+                        <!-- Kolom Kualifikasi & No HP -->
                         <td class="py-4 px-4 text-xs">
-                            <p class="font-bold text-gray-700">{{ $coach->tempat_lahir }}, {{ $coach->tanggal_lahir?->translatedFormat('d M Y') }}</p>
-                            <p class="mt-1 text-gray-500">HP: <span class="font-medium text-gray-600">{{ $coach->no_hp }}</span></p>
+                            <p class="font-bold text-gray-700">{{ $coach->pendidikan_terakhir ?: '-' }}</p>
+                            <p class="mt-0.5 text-gray-500">Pengalaman: {{ $coach->lama_pengalaman ?: '-' }}</p>
+                            <p class="mt-0.5 text-gray-500">HP: <span class="font-medium text-gray-600">{{ $coach->no_hp }}</span></p>
                         </td>
 
                         <!-- Kolom Status Verifikasi -->
@@ -313,16 +327,16 @@
                             @endif
                         </td>
 
-                        <!-- Kolom Dampingan -->
+                        <!-- Kolom Rating & Dampingan -->
                         <td class="py-4 px-4 text-xs">
-                            <p class="font-extrabold text-gray-800">{{ $coach->active_clients_count }} <span class="font-semibold text-gray-600">Klien</span></p>
+                            <p class="font-extrabold text-amber-600">★ {{ $avgRating }} <span class="font-normal text-gray-400">({{ $coach->reviews_count }})</span></p>
+                            <p class="font-bold text-gray-800 mt-0.5">{{ $coach->active_clients_count }} <span class="font-semibold text-gray-600">Klien</span></p>
                             <p class="text-[11px] text-gray-400 mt-0.5">{{ $coach->rekomendasi_olahraga_count }} Olahraga • {{ $coach->rekomendasi_makanan_count }} Diet</p>
                         </td>
 
-                        <!-- Kolom Tombol Aksi Rapi & Sejajar -->
+                        <!-- Kolom Tombol Aksi -->
                         <td class="py-4 px-5">
                             <div class="flex items-center justify-end gap-2">
-                                <!-- Tombol Detail -->
                                 <a href="{{ route('admin.coaches.show', $coach->id) }}"
                                    class="inline-flex items-center justify-center gap-1.5 text-xs font-bold px-3.5 py-2 rounded-xl bg-brand/10 hover:bg-brand text-brand hover:text-white transition whitespace-nowrap">
                                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -410,7 +424,7 @@
     </div>
 </div>
 
-<!-- MODAL ALASAN PENOLAKAN COACH (Dengan Validasi Human Error Jelas) -->
+<!-- MODAL ALASAN PENOLAKAN COACH -->
 <div id="rejectModal" class="fixed inset-0 bg-black/50 backdrop-blur-sm hidden items-center justify-center z-50 p-4">
     <div class="bg-white rounded-3xl max-w-md w-full p-5 sm:p-6 shadow-2xl border border-brand-border animate-modal-pop">
         <div class="flex items-center justify-between pb-3 border-b border-brand-border">
@@ -432,7 +446,7 @@
                     Alasan Penolakan <span class="text-red-500">*</span>
                 </label>
                 <textarea id="alasanPenolakanInput" name="alasan_penolakan" rows="3"
-                          placeholder="Contoh: Nomor HP tidak dapat dihubungi atau data kualifikasi belum lengkap..."
+                          placeholder="Contoh: Dokumen KTP atau Ijazah kurang terbaca, silakan ajukan ulang dengan foto yang lebih jelas..."
                           class="w-full rounded-2xl bg-brand-bg border border-brand-border p-3 text-xs font-semibold text-gray-800 focus:outline-none focus:border-red-400 focus:bg-white transition"></textarea>
                 <p id="err-alasanPenolakan" class="hidden text-[11px] font-semibold text-red-600 mt-1.5"></p>
             </div>
@@ -451,7 +465,6 @@
 </div>
 
 <script>
-    // 1. Modal Konfirmasi Nonaktifkan / Aktifkan Coach
     let activeToggleFormId = null;
 
     function openToggleModal(formId, nama, isCurrentlyActive) {
@@ -497,7 +510,6 @@
         if (e.target === this) closeToggleModal();
     });
 
-    // 2. Modal Penolakan Coach + Validasi Human Error Jelas
     const rejectInput = document.getElementById('alasanPenolakanInput');
     const rejectErr = document.getElementById('err-alasanPenolakan');
 
@@ -532,10 +544,10 @@
             rejectErr.textContent = '⚠ Alasan penolakan wajib diisi agar calon pelatih mengetahui kekurangannya.';
             rejectErr.classList.remove('hidden');
             rejectInput.focus();
-        } else if (val.length < 10) {
+        } else if (val.length < 5) {
             e.preventDefault();
             rejectInput.classList.add('border-red-400', 'bg-red-50/40');
-            rejectErr.textContent = '⚠ Alasan penolakan terlalu singkat (minimal 10 karakter).';
+            rejectErr.textContent = '⚠ Alasan penolakan terlalu singkat (minimal 5 karakter).';
             rejectErr.classList.remove('hidden');
             rejectInput.focus();
         }
